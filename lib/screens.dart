@@ -1,69 +1,14 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'capture.dart';
+import 'common.dart';
 import 'store.dart';
+import 'screens_b.dart';
+import 'screens_c.dart';
 
-// ---------- utilitaires ----------
-Color uColor(String u) => u == 'R' ? const Color(0xFF1565C0) : const Color(0xFFF9A825);
-String cdf(num v) => '${fmt(v)} FC';
-double? num_(String s) => double.tryParse(s.trim().replaceAll(',', '.').replaceAll(' ', ''));
-void snack(BuildContext c, String m) => ScaffoldMessenger.of(c).showSnackBar(SnackBar(content: Text(m)));
-
-class Live extends StatelessWidget {
-  final Store s;
-  final Widget Function(BuildContext) b;
-  const Live(this.s, this.b, {super.key});
-  @override
-  Widget build(BuildContext context) => ListenableBuilder(listenable: s, builder: (c, _) => b(c));
-}
-
-Future<bool?> confirm(BuildContext c, String title, String msg, {bool cancel = true}) => showDialog<bool>(
-      context: c,
-      builder: (d) => AlertDialog(
-        title: Text(title),
-        content: Text(msg),
-        actions: [
-          if (cancel) TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('Annuler')),
-          FilledButton(onPressed: () => Navigator.pop(d, true), child: const Text('OK')),
-        ],
-      ),
-    );
-
-Future<double?> askNumber(BuildContext c, String title, double init) {
-  final ctl = TextEditingController(text: init.toString());
-  return showDialog<double>(
-    context: c,
-    builder: (d) => AlertDialog(
-      title: Text(title),
-      content: TextField(controller: ctl, autofocus: true, keyboardType: const TextInputType.numberWithOptions(decimal: true)),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(d), child: const Text('Annuler')),
-        FilledButton(onPressed: () => Navigator.pop(d, num_(ctl.text)), child: const Text('OK')),
-      ],
-    ),
-  );
-}
-
-Widget kv(String k, String v) => Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2),
-      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        SizedBox(width: 120, child: Text(k, style: const TextStyle(color: Colors.grey))),
-        Expanded(child: Text(v)),
-      ]),
-    );
-
-Widget stat(String l, String v, IconData i) => SizedBox(
-      width: 175,
-      child: Card(
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Icon(i, size: 20),
-            const SizedBox(height: 6),
-            Text(v, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-            Text(l, style: const TextStyle(color: Colors.grey)),
-          ]),
-        ),
-      ),
-    );
+export 'screens_b.dart';
+export 'screens_c.dart';
+export 'common.dart';
 
 // ---------- connexion ----------
 class LoginPage extends StatefulWidget {
@@ -75,43 +20,66 @@ class LoginPage extends StatefulWidget {
 
 class _LoginState extends State<LoginPage> {
   String role = 'recouvreur';
-  final ctl = TextEditingController();
+  final user = TextEditingController(), pass = TextEditingController();
   String? err;
+  bool busy = false;
 
-  void enter() {
+  Future<void> enter() async {
     final s = widget.s;
-    final v = ctl.text.trim();
+    final u = user.text.trim();
+    if (s.serverMode) {
+      if (u.isEmpty || pass.text.isEmpty) {
+        setState(() => err = 'Identifiant et mot de passe requis');
+        return;
+      }
+      setState(() {
+        busy = true;
+        err = null;
+      });
+      final e = await s.loginServer(u, pass.text);
+      if (mounted) {
+        setState(() {
+          busy = false;
+          err = e;
+        });
+      }
+      return;
+    }
+    // Mode démonstration local (aucun serveur configuré)
     if (role == 'abonne') {
-      final m = s.subs.where((x) => x.clientNo == v).toList();
+      final m = s.subs.where((x) => x.clientNo == u).toList();
       if (m.isEmpty) {
         setState(() => err = 'N° client introuvable');
         return;
       }
       s.loginAbonne(m.first);
     } else {
-      if (v.isEmpty) {
+      if (u.isEmpty) {
         setState(() => err = 'Saisissez votre nom');
         return;
       }
-      s.loginStaff(role, v);
+      s.loginStaff(role, u);
     }
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-        body: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 420),
-            child: ListView(
-              shrinkWrap: true,
-              padding: const EdgeInsets.all(24),
-              children: [
-                const Icon(Icons.receipt_long, size: 64, color: Color(0xFF1565C0)),
-                const SizedBox(height: 8),
-                Text('Facturation Eau & Électricité',
-                    textAlign: TextAlign.center, style: Theme.of(context).textTheme.headlineSmall),
-                const Text('REGIDESO · SNEL', textAlign: TextAlign.center),
-                const SizedBox(height: 24),
+  Widget build(BuildContext context) {
+    final s = widget.s;
+    return Scaffold(
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: ListView(
+            shrinkWrap: true,
+            padding: const EdgeInsets.all(24),
+            children: [
+              const Icon(Icons.receipt_long, size: 64, color: Color(0xFF1565C0)),
+              const SizedBox(height: 8),
+              Text('Facturation Eau & Électricité',
+                  textAlign: TextAlign.center, style: Theme.of(context).textTheme.headlineSmall),
+              const Text('REGIDESO · SNEL', textAlign: TextAlign.center),
+              const SizedBox(height: 24),
+              if (!s.serverMode) ...[
                 SegmentedButton<String>(
                   segments: const [
                     ButtonSegment(value: 'abonne', label: Text('Abonné'), icon: Icon(Icons.person)),
@@ -125,28 +93,50 @@ class _LoginState extends State<LoginPage> {
                   }),
                 ),
                 const SizedBox(height: 16),
-                TextField(
-                  controller: ctl,
-                  onSubmitted: (_) => enter(),
-                  decoration: InputDecoration(
-                    labelText: role == 'abonne' ? 'N° client' : 'Votre nom',
-                    errorText: err,
-                    border: const OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 16),
-                FilledButton(onPressed: enter, child: const Text('Entrer')),
-                const SizedBox(height: 16),
-                const Text('Démo : client 17491 (REGIDESO) ou 30211 (SNEL).\nLes données restent sur cet appareil.',
-                    textAlign: TextAlign.center, style: TextStyle(color: Colors.grey)),
               ],
-            ),
+              if (s.loginNotice.isNotEmpty)
+                Padding(padding: const EdgeInsets.only(bottom: 12), child: Text(s.loginNotice, style: const TextStyle(color: Colors.deepOrange))),
+              TextField(
+                controller: user,
+                autofillHints: const [AutofillHints.username],
+                onSubmitted: (_) => enter(),
+                decoration: InputDecoration(
+                  labelText: s.serverMode ? 'Identifiant (abonné : n° client)' : (role == 'abonne' ? 'N° client' : 'Votre nom'),
+                  border: const OutlineInputBorder(),
+                ),
+              ),
+              if (s.serverMode) ...[
+                const SizedBox(height: 12),
+                TextField(
+                  controller: pass,
+                  obscureText: true,
+                  autofillHints: const [AutofillHints.password],
+                  onSubmitted: (_) => enter(),
+                  decoration: const InputDecoration(labelText: 'Mot de passe', border: OutlineInputBorder()),
+                ),
+              ],
+              if (err != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(err!, style: const TextStyle(color: Colors.red))),
+              const SizedBox(height: 16),
+              FilledButton(onPressed: busy ? null : enter, child: Text(busy ? 'Connexion…' : 'Se connecter')),
+              const SizedBox(height: 8),
+              TextButton.icon(
+                  onPressed: () => showSyncDialog(context, s),
+                  icon: const Icon(Icons.cloud_sync),
+                  label: const Text('Serveur de synchronisation')),
+              if (!s.serverMode && s.subs.isEmpty)
+                TextButton(onPressed: s.loadDemo, child: const Text('Charger des données de démonstration')),
+              if (!s.serverMode)
+                const Text('Mode démonstration local : aucun serveur configuré, aucune vraie authentification.',
+                    textAlign: TextAlign.center, style: TextStyle(color: Colors.grey, fontSize: 12)),
+            ],
           ),
         ),
-      );
+      ),
+    );
+  }
 }
 
-// ---------- espace recouvreur / chef ----------
+// ---------- espace personnel (recouvreur, chef, admin) ----------
 class StaffShell extends StatefulWidget {
   final Store s;
   const StaffShell(this.s, {super.key});
@@ -163,16 +153,23 @@ class _StaffState extends State<StaffShell> {
     const titles = ['Accueil', 'Abonnés', 'Relevés', 'Factures', 'Coupures'];
     return Scaffold(
       appBar: AppBar(title: Text(titles[i]), actions: [
-        IconButton(
-            tooltip: "Journal d'audit",
-            icon: const Icon(Icons.history),
-            onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => AuditPage(s)))),
-        if (s.role == 'chef')
-          IconButton(
-              tooltip: 'Paramètres et tarifs',
-              icon: const Icon(Icons.settings),
-              onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => SettingsPage(s)))),
-        IconButton(tooltip: 'Déconnexion', icon: const Icon(Icons.logout), onPressed: s.logout),
+        SyncButton(s),
+        PopupMenuButton<String>(
+          onSelected: (v) {
+            if (v == 'audit') Navigator.push(context, MaterialPageRoute(builder: (_) => AuditPage(s)));
+            if (v == 'settings') Navigator.push(context, MaterialPageRoute(builder: (_) => SettingsPage(s)));
+            if (v == 'users') Navigator.push(context, MaterialPageRoute(builder: (_) => UsersPage(s)));
+            if (v == 'pw') showPasswordDialog(context, s);
+            if (v == 'out') s.logout();
+          },
+          itemBuilder: (_) => [
+            const PopupMenuItem(value: 'audit', child: Text("Journal d'audit")),
+            if (s.isChef) const PopupMenuItem(value: 'settings', child: Text('Paramètres, tarifs, mentions légales')),
+            if (s.isChef && s.serverMode) const PopupMenuItem(value: 'users', child: Text('Comptes utilisateurs')),
+            if (s.serverMode) const PopupMenuItem(value: 'pw', child: Text('Changer mon mot de passe')),
+            const PopupMenuItem(value: 'out', child: Text('Déconnexion')),
+          ],
+        ),
       ]),
       body: pages[i],
       bottomNavigationBar: NavigationBar(
@@ -200,6 +197,9 @@ class DashboardTab extends StatelessWidget {
         final today = s.payments
             .where((p) => p.date.year == t.year && p.date.month == t.month && p.date.day == t.day)
             .fold<double>(0, (a, p) => a + p.amountCdf);
+        final pend = s.corrections.where((x) => x.status == 'pending').toList();
+        final proposed = s.cuts.where((o) => o.status == 'proposed').length;
+        final rateOld = s.st.rateAt == 0 || t.difference(DateTime.fromMillisecondsSinceEpoch(s.st.rateAt)).inHours > 36;
         return ListView(padding: const EdgeInsets.all(12), children: [
           Text('Bonjour ${s.user}', style: Theme.of(c).textTheme.headlineSmall),
           const SizedBox(height: 8),
@@ -209,19 +209,60 @@ class DashboardTab extends StatelessWidget {
             stat("Encaissé aujourd'hui", cdf(today), Icons.payments),
             stat('Abonnés coupés', '${s.subs.where((x) => x.status == 'coupé').length}', Icons.power_off),
           ]),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.currency_exchange),
+              title: Text('Taux : 1 USD = ${fmt(s.st.rate, 0)} FC'),
+              subtitle: Text(s.st.rateAt == 0
+                  ? "Jamais mis à jour par le chef d'agence"
+                  : 'Mis à jour le ${fdate(DateTime.fromMillisecondsSinceEpoch(s.st.rateAt))}'),
+              trailing: rateOld ? const Icon(Icons.warning, color: Colors.orange) : null,
+            ),
+          ),
+          if (!s.isChef && pend.isNotEmpty)
+            Card(child: ListTile(leading: const Icon(Icons.hourglass_top), title: Text('${pend.length} correction(s) de relevé en attente de validation du chef'))),
+          if (s.isChef && proposed > 0)
+            Card(child: ListTile(leading: const Icon(Icons.power_off), title: Text('$proposed proposition(s) de coupure à valider'), subtitle: const Text('Onglet Coupures'))),
+          if (s.isChef && pend.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text('Corrections de relevés à valider (${pend.length})', style: Theme.of(c).textTheme.titleMedium),
+            ...pend.map((x) {
+              final rd = s.readings.where((r) => r.id == x.readingId).firstOrNull;
+              return Card(
+                child: ListTile(
+                  title: Text('${s.sub(x.subId).name} : index ${rd == null ? '?' : fmt(rd.newIndex, 0)} → ${fmt(x.newIndex, 0)}'),
+                  subtitle: Text('Motif : ${x.reason}\nDemandé par ${x.by} le ${fdate(x.date)}'),
+                  isThreeLine: true,
+                  trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                    IconButton(
+                        tooltip: 'Approuver',
+                        icon: const Icon(Icons.check_circle, color: Colors.green),
+                        onPressed: () {
+                          final e = s.decideCorrection(x, true);
+                          if (e != null) snack(c, e);
+                        }),
+                    IconButton(
+                        tooltip: 'Refuser',
+                        icon: const Icon(Icons.cancel, color: Colors.red),
+                        onPressed: () {
+                          final e = s.decideCorrection(x, false);
+                          if (e != null) snack(c, e);
+                        }),
+                  ]),
+                ),
+              );
+            }),
+          ],
           const SizedBox(height: 16),
           Text('Derniers paiements', style: Theme.of(c).textTheme.titleMedium),
           if (s.payments.isEmpty) const Padding(padding: EdgeInsets.all(16), child: Text('Aucun paiement enregistré.')),
-          ...s.payments.take(10).map((p) {
-            final x = s.subs.firstWhere((e) => e.id == p.subId);
-            return ListTile(
-              dense: true,
-              leading: const Icon(Icons.check_circle, color: Colors.green),
-              title: Text(x.name),
-              subtitle: Text('${p.method} · ${fdate(p.date)}'),
-              trailing: Text(cdf(p.amountCdf)),
-            );
-          }),
+          ...s.payments.take(10).map((p) => ListTile(
+                dense: true,
+                leading: const Icon(Icons.check_circle, color: Colors.green),
+                title: Text(s.sub(p.subId).name),
+                subtitle: Text('${p.method} · ${fdate(p.date)}'),
+                trailing: Text(cdf(p.amountCdf)),
+              )),
         ]);
       });
 }
@@ -242,6 +283,7 @@ class _SubListState extends State<SubList> {
   Widget build(BuildContext context) => Live(widget.s, (c) {
         final list = widget.s.subs
             .where((x) =>
+                (!widget.readingMode || !x.prepaid) &&
                 (f.isEmpty || x.utility == f) &&
                 (q.isEmpty || '${x.name} ${x.clientNo} ${x.meterNo}'.toLowerCase().contains(q.toLowerCase())))
             .toList();
@@ -274,7 +316,7 @@ class _SubListState extends State<SubList> {
                         title: Text(x.name),
                         subtitle: Text(widget.readingMode
                             ? 'Ancien index : ${fmt(x.lastIndex, 0)} ${unitOf(x.utility)} · compteur ${x.meterNo}'
-                            : 'N° ${x.clientNo} · ${x.category} · ${x.quarter}'),
+                            : 'N° ${x.clientNo} · ${x.category}${x.prepaid ? ' · prépayé' : ''} · ${x.quarter}'),
                         trailing: widget.readingMode
                             ? const Icon(Icons.edit_note)
                             : Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.end, children: [
@@ -306,13 +348,51 @@ class SubscribersTab extends StatelessWidget {
       );
 }
 
+class PlanCard extends StatelessWidget {
+  final Store s;
+  final Subscriber x;
+  const PlanCard(this.s, this.x, {super.key});
+  @override
+  Widget build(BuildContext context) {
+    final p = s.activePlan(x.id);
+    if (p == null) {
+      final od = s.overdueInvoices(x.id);
+      if (!s.isChef || od.isEmpty) return const SizedBox.shrink();
+      return OutlinedButton.icon(
+        icon: const Icon(Icons.event_repeat),
+        label: Text("Créer un plan d'apurement (${cdf(od.fold<double>(0, (a, i) => a + i.balance))})"),
+        onPressed: () async {
+          final n = await askNumber(context, "Nombre d'échéances mensuelles (2 à 12)", 3);
+          if (n == null) return;
+          final e = s.createPlan(x.id, n.round());
+          if (e != null && context.mounted) snack(context, e);
+        },
+      );
+    }
+    final done = s.planDone(p), ok = s.planOk(p);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text("Plan d'apurement", style: TextStyle(fontWeight: FontWeight.bold)),
+          Text('Dette de ${cdf(p.total)} · payé depuis la signature : ${cdf(s.planPaid(p))}'),
+          Text(done ? 'Soldé' : (ok ? 'À jour : coupure suspendue' : 'EN RETARD : le plan ne protège plus de la coupure'),
+              style: TextStyle(fontWeight: FontWeight.bold, color: done || ok ? Colors.green : Colors.red)),
+          ...p.inst.map((i) => Text('• ${fdate(i.due)} : ${cdf(i.amount)}')),
+          if (s.isChef) TextButton(onPressed: () => s.cancelPlan(p), child: const Text('Annuler le plan')),
+        ]),
+      ),
+    );
+  }
+}
+
 class SubscriberPage extends StatelessWidget {
   final Store s;
   final String id;
   const SubscriberPage(this.s, this.id, {super.key});
   @override
   Widget build(BuildContext context) => Live(s, (c) {
-        final x = s.subs.firstWhere((e) => e.id == id);
+        final x = s.sub(id);
         final inv = s.invoices.where((i) => i.subId == id).toList().reversed.toList();
         return Scaffold(
           appBar: AppBar(title: Text(x.name), actions: [
@@ -340,10 +420,34 @@ class SubscriberPage extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 8),
-            FilledButton.icon(
-                onPressed: () => Navigator.push(c, MaterialPageRoute(builder: (_) => ReadingPage(s, x))),
-                icon: const Icon(Icons.speed),
-                label: const Text('Nouveau relevé')),
+            if (x.prepaid)
+              const Card(
+                  child: Padding(
+                      padding: EdgeInsets.all(12),
+                      child: Text('Compteur prépayé (STS) : pas de relevé ni de facture mensuelle. La vente de crédit passe par le système de vente du fournisseur (voir la documentation).')))
+            else
+              FilledButton.icon(
+                  onPressed: () => Navigator.push(c, MaterialPageRoute(builder: (_) => ReadingPage(s, x))),
+                  icon: const Icon(Icons.speed),
+                  label: const Text('Nouveau relevé')),
+            const SizedBox(height: 8),
+            PlanCard(s, x),
+            if (s.isChef && s.serverMode)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: OutlinedButton.icon(
+                  icon: const Icon(Icons.key),
+                  label: const Text("Créer / réinitialiser l'accès de l'abonné"),
+                  onPressed: () async {
+                    try {
+                      final pw = await s.subscriberAccess(x);
+                      if (c.mounted) await showSecret(c, "Accès de l'abonné", x.clientNo.toLowerCase(), pw);
+                    } catch (e) {
+                      if (c.mounted) snack(c, '$e');
+                    }
+                  },
+                ),
+              ),
             const SizedBox(height: 12),
             Text('Factures', style: Theme.of(c).textTheme.titleMedium),
             ...inv.map((i) => InvoiceTile(s, i)),
@@ -362,7 +466,7 @@ class SubscriberForm extends StatefulWidget {
 
 class _FormState extends State<SubscriberForm> {
   late String u, cat;
-  late bool working;
+  late bool working, prepaid;
   final c = <String, TextEditingController>{};
 
   @override
@@ -372,6 +476,7 @@ class _FormState extends State<SubscriberForm> {
     u = e?.utility ?? 'R';
     cat = e?.category ?? cats(u).first;
     working = e?.meterWorking ?? true;
+    prepaid = e?.prepaid ?? false;
     c['name'] = TextEditingController(text: e?.name ?? '');
     c['phone'] = TextEditingController(text: e?.phone ?? '');
     c['address'] = TextEditingController(text: e?.address ?? '');
@@ -383,10 +488,11 @@ class _FormState extends State<SubscriberForm> {
     c['forfait'] = TextEditingController(text: e == null ? '0' : e.forfait.toString());
   }
 
-  Widget fld(String k, String label, {bool numeric = false}) => Padding(
+  Widget fld(String k, String label, {bool numeric = false, bool enabled = true}) => Padding(
         padding: const EdgeInsets.only(bottom: 12),
         child: TextField(
           controller: c[k],
+          enabled: enabled,
           keyboardType: numeric ? const TextInputType.numberWithOptions(decimal: true) : null,
           decoration: InputDecoration(labelText: label, border: const OutlineInputBorder()),
         ),
@@ -404,64 +510,81 @@ class _FormState extends State<SubscriberForm> {
       return;
     }
     final x = widget.edit ?? Subscriber(id: s.newId(), utility: u, name: name, clientNo: no, category: cat);
-    x.utility = u;
-    x.category = cat;
+    // Les champs sensibles ne sont modifiables que par le chef (le serveur le vérifie aussi).
+    if (widget.edit == null || s.isChef || !s.serverMode) {
+      x.utility = u;
+      x.category = cat;
+      x.clientNo = no;
+      x.forfait = num_(c['forfait']!.text) ?? 0;
+      x.meterWorking = working;
+      x.prepaid = prepaid;
+    }
     x.name = name;
-    x.clientNo = no;
     x.phone = c['phone']!.text.trim();
     x.address = c['address']!.text.trim();
     x.quarter = c['quarter']!.text.trim();
     x.siteNo = c['site']!.text.trim();
     x.meterNo = c['meter']!.text.trim();
-    x.meterWorking = working;
-    x.lastIndex = num_(c['index']!.text) ?? 0;
-    x.forfait = num_(c['forfait']!.text) ?? 0;
+    if (widget.edit == null || s.isChef) x.lastIndex = num_(c['index']!.text) ?? 0;
     s.saveSub(x, widget.edit == null);
     Navigator.pop(context);
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: Text(widget.edit == null ? 'Nouvel abonné' : "Modifier l'abonné")),
-        body: ListView(padding: const EdgeInsets.all(16), children: [
-          DropdownButtonFormField<String>(
-            value: u,
-            decoration: const InputDecoration(labelText: 'Fournisseur', border: OutlineInputBorder()),
-            items: const [
-              DropdownMenuItem(value: 'R', child: Text('REGIDESO (eau)')),
-              DropdownMenuItem(value: 'S', child: Text('SNEL (électricité)')),
-            ],
-            onChanged: (v) => setState(() {
-              u = v!;
-              cat = cats(u).first;
-            }),
-          ),
-          const SizedBox(height: 12),
-          DropdownButtonFormField<String>(
-            value: cat,
-            decoration: const InputDecoration(labelText: 'Catégorie', border: OutlineInputBorder()),
-            items: cats(u).map((e) => DropdownMenuItem(value: e, child: Text(e))).toList(),
-            onChanged: (v) => setState(() => cat = v!),
-          ),
-          const SizedBox(height: 12),
-          fld('name', 'Nom complet'),
-          fld('client', 'N° client'),
-          fld('site', 'N° site / point de livraison'),
-          fld('meter', 'N° compteur'),
-          fld('address', 'Adresse'),
-          fld('quarter', 'Quartier'),
-          fld('phone', 'Téléphone (Mobile Money)'),
-          fld('index', 'Index initial / dernier index', numeric: true),
-          SwitchListTile(
-              title: const Text('Compteur fonctionnel'),
-              subtitle: const Text('Sinon : facturation au forfait mensuel'),
-              value: working,
-              onChanged: (v) => setState(() => working = v)),
-          if (!working) fld('forfait', 'Forfait mensuel (m³ ou kWh)', numeric: true),
-          const SizedBox(height: 8),
-          FilledButton(onPressed: save, child: const Text('Enregistrer')),
-        ]),
-      );
+  Widget build(BuildContext context) {
+    final s = widget.s;
+    final locked = widget.edit != null && s.serverMode && !s.isChef;
+    return Scaffold(
+      appBar: AppBar(title: Text(widget.edit == null ? 'Nouvel abonné' : "Modifier l'abonné")),
+      body: ListView(padding: const EdgeInsets.all(16), children: [
+        if (locked)
+          const Padding(
+              padding: EdgeInsets.only(bottom: 12),
+              child: Text("Fournisseur, catégorie, n° client, type de compteur, forfait et index ne peuvent être modifiés que par le chef d'agence.", style: TextStyle(color: Colors.deepOrange))),
+        DropdownButtonFormField<String>(
+          value: u,
+          decoration: const InputDecoration(labelText: 'Fournisseur', border: OutlineInputBorder()),
+          items: const [
+            DropdownMenuItem(value: 'R', child: Text('REGIDESO (eau)')),
+            DropdownMenuItem(value: 'S', child: Text('SNEL (électricité)')),
+          ],
+          onChanged: locked ? null : (v) => setState(() {
+            u = v!;
+            cat = cats(u).first;
+          }),
+        ),
+        const SizedBox(height: 12),
+        DropdownButtonFormField<String>(
+          value: cat,
+          decoration: const InputDecoration(labelText: 'Catégorie', border: OutlineInputBorder()),
+          items: cats(u).map((e) => DropdownMenuItem(value: e, child: Text(e))).toList(),
+          onChanged: locked ? null : (v) => setState(() => cat = v!),
+        ),
+        const SizedBox(height: 12),
+        fld('name', 'Nom complet'),
+        fld('client', 'N° client', enabled: !locked),
+        fld('site', 'N° site / point de livraison'),
+        fld('meter', 'N° compteur'),
+        fld('address', 'Adresse'),
+        fld('quarter', 'Quartier'),
+        fld('phone', 'Téléphone (Mobile Money)'),
+        fld('index', 'Index initial / dernier index', numeric: true, enabled: !locked),
+        SwitchListTile(
+            title: const Text('Compteur fonctionnel'),
+            subtitle: const Text('Sinon : facturation au forfait mensuel'),
+            value: working,
+            onChanged: locked ? null : (v) => setState(() => working = v)),
+        if (!working) fld('forfait', 'Forfait mensuel (m³ ou kWh)', numeric: true, enabled: !locked),
+        SwitchListTile(
+            title: const Text('Compteur prépayé (STS / Cashpower)'),
+            subtitle: const Text('Pas de relevé ni de facture mensuelle'),
+            value: prepaid,
+            onChanged: locked ? null : (v) => setState(() => prepaid = v)),
+        const SizedBox(height: 8),
+        FilledButton(onPressed: save, child: const Text('Enregistrer')),
+      ]),
+    );
+  }
 }
 
 // ---------- relevés ----------
@@ -487,12 +610,57 @@ class ReadingPage extends StatefulWidget {
 class _ReadingState extends State<ReadingPage> {
   final ctl = TextEditingController(), note = TextEditingController();
   String an = 'none';
+  String? photo, gpsErr;
+  Gps? gps;
+  bool gpsBusy = false, saving = false;
   Subscriber get x => widget.sub;
+
+  @override
+  void initState() {
+    super.initState();
+    _locate();
+  }
+
+  Future<void> _locate() async {
+    setState(() {
+      gpsBusy = true;
+      gpsErr = null;
+    });
+    try {
+      final g = await getGps();
+      if (mounted) {
+        setState(() {
+          gps = g;
+          gpsBusy = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          gpsErr = '$e';
+          gpsBusy = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _photo() async {
+    try {
+      final b = await takePhoto();
+      if (b != null && mounted) setState(() => photo = b);
+    } catch (e) {
+      if (mounted) snack(context, '$e');
+    }
+  }
 
   Future<void> submit() async {
     final s = widget.s;
     double? idx;
     final a = x.meterWorking ? an : 'forfait';
+    if (a != 'forfait' && photo == null) {
+      snack(context, 'La photo du compteur est obligatoire');
+      return;
+    }
     if (x.meterWorking && an == 'none') {
       idx = num_(ctl.text);
       if (idx == null) {
@@ -501,7 +669,7 @@ class _ReadingState extends State<ReadingPage> {
       }
       if (idx < x.lastIndex) {
         await confirm(context, 'Index refusé',
-            "Le nouvel index est inférieur à l'ancien (${fmt(x.lastIndex, 0)}). Vérifiez la saisie, ou demandez au chef d'agence de valider un remplacement de compteur.",
+            "Le nouvel index est inférieur à l'ancien (${fmt(x.lastIndex, 0)}). Vérifiez la saisie. S'il s'agit d'un compteur remplacé, le chef d'agence doit le traiter.",
             cancel: false);
         return;
       }
@@ -512,7 +680,18 @@ class _ReadingState extends State<ReadingPage> {
         if (ok != true) return;
       }
     }
-    final inv = s.createReading(x, newIndex: idx ?? x.lastIndex, anomaly: a, note: note.text);
+    var noteTxt = note.text.trim();
+    if (gps == null) {
+      if (!mounted) return;
+      final ok = await confirm(context, 'GPS indisponible',
+          'Le relevé sera enregistré SANS localisation et signalé au chef. Continuer ?');
+      if (ok != true) return;
+      noteTxt = '${noteTxt.isEmpty ? '' : '$noteTxt · '}GPS indisponible';
+    }
+    setState(() => saving = true);
+    final inv = s.createReading(x,
+        newIndex: idx ?? x.lastIndex, anomaly: a, note: noteTxt,
+        lat: gps?.lat, lng: gps?.lng, gpsAt: gps?.at, photoB64: photo);
     if (!mounted) return;
     Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => InvoicePage(s, inv.id)));
   }
@@ -536,13 +715,9 @@ class _ReadingState extends State<ReadingPage> {
         Card(
             child: ListTile(
                 title: const Text('Ancien index'),
-                trailing: Text('${fmt(x.lastIndex, 0)} $u',
-                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)))),
+                trailing: Text('${fmt(x.lastIndex, 0)} $u', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)))),
         if (!x.meterWorking)
-          Card(
-              child: Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Text('Compteur non fonctionnel : facturation au forfait de ${fmt(x.forfait)} $u.')))
+          Card(child: Padding(padding: const EdgeInsets.all(12), child: Text('Compteur non fonctionnel : facturation au forfait de ${fmt(x.forfait)} $u.')))
         else ...[
           DropdownButtonFormField<String>(
             value: an,
@@ -564,459 +739,52 @@ class _ReadingState extends State<ReadingPage> {
               decoration: const InputDecoration(labelText: 'Nouvel index', border: OutlineInputBorder()),
             )
           else
-            const Card(
-                child: Padding(
-                    padding: EdgeInsets.all(12),
-                    child: Text('Consommation estimée sur la moyenne des 3 derniers relevés (ou valeur par défaut).'))),
+            const Card(child: Padding(padding: EdgeInsets.all(12), child: Text('Consommation estimée sur la moyenne des 3 derniers relevés (ou valeur par défaut).'))),
         ],
         if (cons != null)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 12),
-            child: Text(
-                cons < 0
-                    ? 'Index inférieur à l\'ancien !'
-                    : 'Consommation : ${fmt(cons)} $u · facture estimée : ${cdf(est!)}',
+            child: Text(cons < 0 ? "Index inférieur à l'ancien !" : 'Consommation : ${fmt(cons)} $u · facture estimée : ${cdf(est!)}',
                 style: TextStyle(fontWeight: FontWeight.bold, color: cons < 0 ? Colors.red : null)),
           ),
+        const SizedBox(height: 8),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('Preuve du relevé', style: Theme.of(context).textTheme.titleSmall),
+              const SizedBox(height: 8),
+              if (photo != null)
+                Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: ClipRRect(borderRadius: BorderRadius.circular(8), child: Image.memory(base64Decode(photo!), height: 160, fit: BoxFit.cover))),
+              OutlinedButton.icon(
+                  onPressed: _photo,
+                  icon: const Icon(Icons.photo_camera),
+                  label: Text(photo == null ? (x.meterWorking ? 'Photo du compteur (obligatoire)' : 'Photo du compteur (facultative)') : 'Reprendre la photo')),
+              const SizedBox(height: 8),
+              Row(children: [
+                Icon(gps != null ? Icons.gps_fixed : Icons.gps_off, color: gps != null ? Colors.green : Colors.red),
+                const SizedBox(width: 8),
+                Expanded(
+                    child: Text(gpsBusy
+                        ? 'Recherche de la position…'
+                        : gps != null
+                            ? 'GPS : ${gps!.lat.toStringAsFixed(5)}, ${gps!.lng.toStringAsFixed(5)} (±${gps!.accuracy.round()} m)'
+                            : 'GPS : ${gpsErr ?? 'indisponible'}')),
+                if (!gpsBusy) IconButton(tooltip: 'Réessayer', onPressed: _locate, icon: const Icon(Icons.refresh)),
+              ]),
+            ]),
+          ),
+        ),
         const SizedBox(height: 12),
         TextField(controller: note, decoration: const InputDecoration(labelText: 'Observation (facultatif)', border: OutlineInputBorder())),
         const SizedBox(height: 16),
-        FilledButton.icon(onPressed: submit, icon: const Icon(Icons.receipt_long), label: const Text('Enregistrer et générer la facture')),
+        FilledButton.icon(
+            onPressed: saving ? null : submit,
+            icon: const Icon(Icons.receipt_long),
+            label: const Text('Enregistrer et générer la facture')),
       ]),
     );
   }
-}
-
-// ---------- factures ----------
-class InvoiceTile extends StatelessWidget {
-  final Store s;
-  final Invoice i;
-  const InvoiceTile(this.s, this.i, {super.key});
-  @override
-  Widget build(BuildContext context) {
-    final x = s.subs.firstWhere((e) => e.id == i.subId);
-    final col = i.status == 'Soldée' ? Colors.green : (i.status == 'Annulée' ? Colors.grey : Colors.red);
-    return ListTile(
-      leading: CircleAvatar(
-          backgroundColor: uColor(i.utility),
-          child: Icon(i.utility == 'R' ? Icons.water_drop : Icons.bolt, color: i.utility == 'R' ? Colors.white : Colors.black)),
-      title: Text(x.name),
-      subtitle: Text('${i.number} · ${i.period} · échéance ${fdate(i.due)}'),
-      trailing: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.end, children: [
-        Text(cdf(i.balance), style: const TextStyle(fontWeight: FontWeight.bold)),
-        Text(i.status, style: TextStyle(color: col)),
-      ]),
-      onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => InvoicePage(s, i.id))),
-    );
-  }
-}
-
-class InvoicesTab extends StatefulWidget {
-  final Store s;
-  const InvoicesTab(this.s, {super.key});
-  @override
-  State<InvoicesTab> createState() => _InvoicesState();
-}
-
-class _InvoicesState extends State<InvoicesTab> {
-  String q = '', f = '';
-  @override
-  Widget build(BuildContext context) => Live(widget.s, (c) {
-        final list = widget.s.invoices.reversed.where((i) {
-          final x = widget.s.subs.firstWhere((e) => e.id == i.subId);
-          final okF = f.isEmpty || (f == 'u' ? i.balance > 0 : i.status == 'Soldée');
-          return okF && (q.isEmpty || '${i.number} ${x.name} ${x.clientNo}'.toLowerCase().contains(q.toLowerCase()));
-        }).toList();
-        return Column(children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
-            child: TextField(
-              onChanged: (v) => setState(() => q = v),
-              decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText: 'N° facture, nom, n° client', border: OutlineInputBorder()),
-            ),
-          ),
-          Wrap(spacing: 8, children: [
-            ChoiceChip(label: const Text('Toutes'), selected: f == '', onSelected: (_) => setState(() => f = '')),
-            ChoiceChip(label: const Text('Impayées'), selected: f == 'u', onSelected: (_) => setState(() => f = 'u')),
-            ChoiceChip(label: const Text('Soldées'), selected: f == 'p', onSelected: (_) => setState(() => f = 'p')),
-          ]),
-          Expanded(
-              child: list.isEmpty
-                  ? const Center(child: Text('Aucune facture'))
-                  : ListView.builder(itemCount: list.length, itemBuilder: (_, k) => InvoiceTile(widget.s, list[k]))),
-        ]);
-      });
-}
-
-Widget tr(String a, String b, String c, String d, {bool bold = false}) {
-  final st = TextStyle(fontWeight: bold ? FontWeight.bold : FontWeight.normal, fontSize: 13);
-  return Padding(
-    padding: const EdgeInsets.symmetric(vertical: 3),
-    child: Row(children: [
-      Expanded(flex: 5, child: Text(a, style: st)),
-      Expanded(flex: 2, child: Text(b, textAlign: TextAlign.right, style: st)),
-      Expanded(flex: 2, child: Text(c, textAlign: TextAlign.right, style: st)),
-      Expanded(flex: 3, child: Text(d, textAlign: TextAlign.right, style: st)),
-    ]),
-  );
-}
-
-Future<void> showPay(BuildContext c, Store s, Invoice inv) async {
-  final amt = TextEditingController(text: inv.balance.toString());
-  var cur = 'CDF';
-  final methods = s.role == 'abonne'
-      ? ['M-Pesa', 'Airtel Money', 'Orange Money', 'Afrimoney']
-      : ['Espèces', 'M-Pesa', 'Airtel Money', 'Orange Money', 'Afrimoney', 'Banque'];
-  var m = methods.first;
-  await showDialog(
-    context: c,
-    builder: (d) => StatefulBuilder(
-      builder: (d, set) => AlertDialog(
-        title: const Text('Paiement'),
-        content: SingleChildScrollView(
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Text('Solde de la facture : ${cdf(inv.balance)}'),
-            const SizedBox(height: 8),
-            TextField(
-                controller: amt,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                decoration: const InputDecoration(labelText: 'Montant (paiement partiel possible)', border: OutlineInputBorder())),
-            const SizedBox(height: 8),
-            DropdownButtonFormField<String>(
-                value: cur,
-                items: const [DropdownMenuItem(value: 'CDF', child: Text('CDF')), DropdownMenuItem(value: 'USD', child: Text('USD'))],
-                onChanged: (v) => set(() => cur = v!)),
-            if (cur == 'USD') Text('Taux : 1 USD = ${fmt(s.st.rate)} FC'),
-            const SizedBox(height: 8),
-            DropdownButtonFormField<String>(
-                value: m,
-                items: methods.map((e) => DropdownMenuItem(value: e, child: Text(e))).toList(),
-                onChanged: (v) => set(() => m = v!)),
-            if (s.role == 'abonne')
-              const Padding(
-                  padding: EdgeInsets.only(top: 8),
-                  child: Text('Mode démonstration : aucun débit réel. Le paiement Mobile Money réel nécessite une passerelle serveur.',
-                      style: TextStyle(color: Colors.grey, fontSize: 12))),
-          ]),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(d), child: const Text('Annuler')),
-          FilledButton(
-              onPressed: () {
-                final a = num_(amt.text);
-                if (a == null || a <= 0) return;
-                s.pay(inv, a, cur, m);
-                Navigator.pop(d);
-                snack(c, 'Paiement enregistré');
-              },
-              child: const Text('Valider')),
-        ],
-      ),
-    ),
-  );
-}
-
-class InvoicePage extends StatelessWidget {
-  final Store s;
-  final String id;
-  const InvoicePage(this.s, this.id, {super.key});
-  @override
-  Widget build(BuildContext context) => Live(s, (c) {
-        final inv = s.invoices.firstWhere((e) => e.id == id);
-        final x = s.subs.firstWhere((e) => e.id == inv.subId);
-        final rd = s.readings.where((r) => r.invoiceId == inv.id).firstOrNull;
-        final isR = inv.utility == 'R';
-        final fg = isR ? Colors.white : Colors.black;
-        final others = s.invoices.where((i) => i.subId == x.id && i.id != inv.id && i.balance > 0).toList();
-        final pays = s.payments.where((p) => p.invoiceId == inv.id).toList();
-        final u = unitOf(inv.utility);
-        return Scaffold(
-          appBar: AppBar(title: Text('Facture ${inv.number}')),
-          body: ListView(padding: const EdgeInsets.all(12), children: [
-            Container(
-              color: uColor(inv.utility),
-              padding: const EdgeInsets.all(14),
-              child: Text(
-                inv.kind == 'frais'
-                    ? 'FACTURE DE FRAIS DE RÉTABLISSEMENT'
-                    : isR ? "FACTURE DE CONSOMMATION D'EAU" : "FACTURE D'ÉNERGIE ÉLECTRIQUE BASSE TENSION",
-                textAlign: TextAlign.center,
-                style: TextStyle(color: fg, fontWeight: FontWeight.bold, fontSize: 16),
-              ),
-            ),
-            const SizedBox(height: 8),
-            Text(isR ? 'REGIDESO S.A.' : 'SNEL S.A.', style: const TextStyle(fontWeight: FontWeight.bold)),
-            const SizedBox(height: 4),
-            kv('Facture', inv.number),
-            kv('Abonné', x.name),
-            kv('N° client', x.clientNo),
-            kv('N° site', x.siteNo),
-            kv('Adresse', '${x.address} ${x.quarter}'),
-            kv('Période', inv.period),
-            kv('Date', fdate(inv.date)),
-            kv('Payable avant', fdate(inv.due)),
-            if (rd != null) ...[
-              const Divider(),
-              kv('Compteur', x.meterNo),
-              kv('Index', '${fmt(rd.oldIndex, 0)} → ${fmt(rd.newIndex, 0)}'),
-              kv('Consommation', '${fmt(rd.consumption)} $u${rd.anomaly != 'none' ? ' (estimée : ${rd.anomaly})' : ''}'),
-            ],
-            const Divider(),
-            tr('Libellé', 'Base', 'P.U.', 'Montant', bold: true),
-            ...inv.lines.map((l) => tr(l.label, l.base > 0 ? fmt(l.base) : '', l.unit > 0 ? fmt(l.unit) : '', fmt(l.amount))),
-            if (inv.tva > 0) tr('TVA (${fmt(s.st.tva, 0)}%)', fmt(inv.ht), '', fmt(inv.tva)),
-            if (inv.penalty > 0) tr('Pénalité de retard', '', '', fmt(inv.penalty)),
-            const Divider(),
-            tr('Montant de la FACTURE', '', '', fmt(inv.total), bold: true),
-            if (inv.paid > 0) tr('Déjà payé', '', '', fmt(inv.paid)),
-            tr('Solde de cette facture', '', '', fmt(inv.balance), bold: true),
-            if (others.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              const Text('Rappel : autres factures non payées', style: TextStyle(fontStyle: FontStyle.italic)),
-              ...others.map((o) => tr(o.number, '', o.period, fmt(o.balance))),
-            ],
-            const Divider(),
-            Container(
-              color: Colors.black12,
-              padding: const EdgeInsets.all(10),
-              child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-                const Text('TOTAL À PAYER', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-                Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                  Text(cdf(s.totalDue(x.id)), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-                  Text('≈ ${fmt(s.totalDue(x.id) / s.st.rate)} USD', style: const TextStyle(color: Colors.grey)),
-                ]),
-              ]),
-            ),
-            const SizedBox(height: 8),
-            const Text(
-                'Facture payable avant la date d\'échéance, aux caisses ou par Mobile Money. Au-delà, des pénalités de retard peuvent s\'appliquer et le service peut être coupé.',
-                style: TextStyle(fontSize: 12, color: Colors.grey)),
-            if (pays.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              Text('Paiements reçus', style: Theme.of(c).textTheme.titleSmall),
-              ...pays.map((p) => ListTile(
-                  dense: true,
-                  leading: const Icon(Icons.check_circle, color: Colors.green),
-                  title: Text('${cdf(p.amountCdf)} · ${p.method}'),
-                  subtitle: Text('${fdate(p.date)} · ${p.agent}${p.currency == 'USD' ? ' · saisi ${fmt(p.orig)} USD' : ''}'))),
-            ],
-            const SizedBox(height: 12),
-            FilledButton.icon(
-                onPressed: inv.balance > 0 ? () => showPay(c, s, inv) : null,
-                icon: const Icon(Icons.payments),
-                label: Text(s.role == 'abonne' ? 'Payer par Mobile Money' : 'Encaisser un paiement')),
-            if (s.role == 'chef' && !inv.cancelled && inv.paid == 0)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: OutlinedButton.icon(
-                  icon: const Icon(Icons.cancel),
-                  label: const Text('Annuler la facture'),
-                  onPressed: () async {
-                    final ok = await confirm(c, 'Annuler la facture', 'Cette action sera enregistrée dans le journal d\'audit.');
-                    if (ok == true) s.cancelInvoice(inv);
-                  },
-                ),
-              ),
-          ]),
-        );
-      });
-}
-
-// ---------- coupures ----------
-class CutsTab extends StatelessWidget {
-  final Store s;
-  const CutsTab(this.s, {super.key});
-  @override
-  Widget build(BuildContext context) => Live(s, (c) {
-        final cands = s.cutCandidates();
-        return ListView(padding: const EdgeInsets.all(12), children: [
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text('${cands.length} abonné(s) à couper (au moins ${s.st.cutThreshold} factures échues impayées)',
-                    style: const TextStyle(fontWeight: FontWeight.bold)),
-                ...cands.map((x) => Text('• ${x.name} — ${cdf(s.totalDue(x.id))}')),
-                const SizedBox(height: 8),
-                Wrap(spacing: 8, runSpacing: 8, children: [
-                  FilledButton.tonal(
-                      onPressed: cands.isEmpty ? null : () => snack(c, '${s.generateCutOrders()} ordre(s) généré(s)'),
-                      child: const Text('Générer les ordres de coupure')),
-                  OutlinedButton(
-                      onPressed: () => snack(c, '${s.applyPenalties()} pénalité(s) appliquée(s)'),
-                      child: const Text('Appliquer les pénalités de retard')),
-                ]),
-              ]),
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text('Ordres de coupure', style: Theme.of(c).textTheme.titleMedium),
-          if (s.cuts.isEmpty) const Padding(padding: EdgeInsets.all(16), child: Text('Aucun ordre.')),
-          ...s.cuts.reversed.map((o) {
-            final x = s.subs.firstWhere((e) => e.id == o.subId);
-            final label = {'ordered': 'À couper', 'cut': 'Coupé', 'reopened': 'Rétabli'}[o.status]!;
-            return Card(
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Row(children: [
-                    Expanded(child: Text(x.name, style: const TextStyle(fontWeight: FontWeight.bold))),
-                    Chip(label: Text(label)),
-                  ]),
-                  Text('${x.quarter} · compteur ${x.meterNo}'),
-                  Text('Dette : ${cdf(s.totalDue(x.id))} · ordre du ${fdate(o.date)}'),
-                  const SizedBox(height: 8),
-                  Wrap(spacing: 8, runSpacing: 8, children: [
-                    if (o.status == 'ordered')
-                      FilledButton(onPressed: () => s.confirmCut(o), child: const Text('Confirmer la coupure (scellé posé)')),
-                    if (o.status == 'cut' && o.feeInvoiceId.isEmpty)
-                      FilledButton.tonal(
-                          onPressed: () => s.billReconnectFee(o),
-                          child: Text('Facturer le rétablissement (${cdf(s.st.reconnectFee)})')),
-                    if (o.status == 'cut' && o.feeInvoiceId.isNotEmpty)
-                      OutlinedButton(
-                          onPressed: () => Navigator.push(c, MaterialPageRoute(builder: (_) => InvoicePage(s, o.feeInvoiceId))),
-                          child: const Text('Voir la facture de rétablissement')),
-                    if (o.status == 'cut')
-                      FilledButton(
-                          onPressed: s.totalDue(x.id) > 0 ? null : () => s.reopen(o),
-                          child: const Text('Rétablir le service')),
-                  ]),
-                  if (o.status == 'cut' && s.totalDue(x.id) > 0)
-                    const Text('Rétablissement possible une fois la dette et les frais soldés.',
-                        style: TextStyle(fontSize: 12, color: Colors.grey)),
-                ]),
-              ),
-            );
-          }),
-        ]);
-      });
-}
-
-// ---------- audit & paramètres ----------
-class AuditPage extends StatelessWidget {
-  final Store s;
-  const AuditPage(this.s, {super.key});
-  @override
-  Widget build(BuildContext context) => Live(
-      s,
-      (c) => Scaffold(
-            appBar: AppBar(title: const Text("Journal d'audit")),
-            body: ListView.builder(
-              itemCount: s.audit.length,
-              itemBuilder: (_, k) {
-                final a = s.audit[k];
-                return ListTile(
-                    dense: true,
-                    title: Text(a.action),
-                    subtitle: Text('${a.user} · ${fdate(a.date)} ${a.date.hour.toString().padLeft(2, '0')}:${a.date.minute.toString().padLeft(2, '0')}'));
-              },
-            ),
-          ));
-}
-
-class SettingsPage extends StatelessWidget {
-  final Store s;
-  const SettingsPage(this.s, {super.key});
-
-  Widget nt(BuildContext c, String l, double v, void Function(double) set) => ListTile(
-        title: Text(l),
-        trailing: Text(fmt(v, v == v.roundToDouble() ? 0 : 2)),
-        onTap: () async {
-          final r = await askNumber(c, l, v);
-          if (r != null) {
-            set(r);
-            s.touch('Paramètre modifié : $l = ${fmt(r)}');
-          }
-        },
-      );
-
-  @override
-  Widget build(BuildContext context) => Live(s, (c) {
-        final keys = s.st.tariffs.keys.toList()..sort();
-        return Scaffold(
-          appBar: AppBar(title: const Text('Paramètres et tarifs')),
-          body: ListView(children: [
-            const Card(
-                margin: EdgeInsets.all(12),
-                color: Color(0xFFFFF3CD),
-                child: Padding(
-                    padding: EdgeInsets.all(12),
-                    child: Text(
-                        "Seuls les tarifs REGIDESO « Domestique » viennent de la facture fournie. Tous les autres tarifs (SNEL et catégories non domestiques) sont des VALEURS D'EXEMPLE : saisissez les tarifs officiels en vigueur.",
-                        style: TextStyle(color: Colors.black87)))),
-            nt(c, 'Taux de change (FC pour 1 USD)', s.st.rate, (v) => s.st.rate = v),
-            nt(c, 'TVA (%)', s.st.tva, (v) => s.st.tva = v),
-            nt(c, 'Pénalité de retard (% du HT)', s.st.penaltyRate, (v) => s.st.penaltyRate = v),
-            nt(c, "Délai de paiement (jours)", s.st.dueDays.toDouble(), (v) => s.st.dueDays = v.round()),
-            nt(c, 'Seuil de coupure (factures échues impayées)', s.st.cutThreshold.toDouble(), (v) => s.st.cutThreshold = v.round()),
-            nt(c, 'Frais de rétablissement (FC)', s.st.reconnectFee, (v) => s.st.reconnectFee = v),
-            nt(c, 'REGIDESO : location de compteur (FC)', s.st.meterRent, (v) => s.st.meterRent = v),
-            nt(c, 'SNEL : abonnement fixe (FC)', s.st.snelFixed, (v) => s.st.snelFixed = v),
-            nt(c, 'SNEL : entretien compteur (FC)', s.st.snelMeter, (v) => s.st.snelMeter = v),
-            const Divider(),
-            ...keys.map((k) {
-              final p = k.split('|');
-              final tr = s.st.tariffs[k]!;
-              return ExpansionTile(
-                title: Text('${p[0] == 'R' ? 'REGIDESO' : 'SNEL'} — ${p[1]}'),
-                children: [
-                  for (var i = 0; i < tr.length; i++)
-                    nt(c, tr[i][0] >= big ? 'Au-delà : prix unitaire (FC)' : "Jusqu'à ${fmt(tr[i][0], 0)} : prix unitaire (FC)", tr[i][1],
-                        (v) => tr[i][1] = v),
-                ],
-              );
-            }),
-          ]),
-        );
-      });
-}
-
-// ---------- espace abonné ----------
-class AbonneShell extends StatelessWidget {
-  final Store s;
-  const AbonneShell(this.s, {super.key});
-  @override
-  Widget build(BuildContext context) => Live(s, (c) {
-        final x = s.subs.firstWhere((e) => e.id == s.meId);
-        final inv = s.invoices.where((i) => i.subId == x.id).toList().reversed.toList();
-        final rd = s.readings.where((r) => r.subId == x.id).toList().reversed.take(6).toList();
-        final due = s.totalDue(x.id);
-        return Scaffold(
-          appBar: AppBar(title: const Text('Mon espace'), actions: [
-            IconButton(tooltip: 'Déconnexion', icon: const Icon(Icons.logout), onPressed: s.logout),
-          ]),
-          body: ListView(padding: const EdgeInsets.all(12), children: [
-            Card(
-              color: uColor(x.utility),
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: DefaultTextStyle(
-                  style: TextStyle(color: x.utility == 'R' ? Colors.white : Colors.black),
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text(x.name, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-                    Text('${utilName(x.utility)} · client ${x.clientNo} · compteur ${x.meterNo}'),
-                    const SizedBox(height: 12),
-                    const Text('Total à payer'),
-                    Text(cdf(due), style: const TextStyle(fontSize: 26, fontWeight: FontWeight.bold)),
-                    Text('≈ ${fmt(due / s.st.rate)} USD'),
-                    if (x.status != 'actif') const Text('Service coupé : régularisez votre situation.'),
-                  ]),
-                ),
-              ),
-            ),
-            const SizedBox(height: 12),
-            Text('Mes factures', style: Theme.of(c).textTheme.titleMedium),
-            if (inv.isEmpty) const Padding(padding: EdgeInsets.all(16), child: Text('Aucune facture.')),
-            ...inv.map((i) => InvoiceTile(s, i)),
-            const SizedBox(height: 12),
-            Text('Historique de consommation', style: Theme.of(c).textTheme.titleMedium),
-            ...rd.map((r) => ListTile(
-                dense: true,
-                leading: const Icon(Icons.show_chart),
-                title: Text('${r.period} : ${fmt(r.consumption)} ${unitOf(x.utility)}'),
-                subtitle: Text('Index ${fmt(r.oldIndex, 0)} → ${fmt(r.newIndex, 0)}${r.anomaly != 'none' ? ' (estimée)' : ''}'))),
-          ]),
-        );
-      });
 }

@@ -1,0 +1,20 @@
+name = "facturation-api"
+main = "src/index.js"
+compatibility_date = "2024-11-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "db_facturation"
+database_id = "39eda1bd-4a7d-4184-be3a-3cbb44d868bc"
+
+[vars]
+# Adresse exacte de l'application (sans slash final) : https://VOTRE-COMPTE.github.io
+ALLOWED_ORIGIN = "https://danymumbere.github.io/facturation_rdc"
+# "mock" = simulation (tests) ; "flexpay" = paiements réels
+MM_PROVIDER = "mock"
+# FLEXPAY_PAY_URL   = "https://corporateapi.flexpay.cd/api/rest/v1/paymentService"
+# FLEXPAY_CHECK_URL = "https://apicheck.flexpaie.com/api/rest/v1"
+# PBKDF2_ITER = "60000"
+
+# Secrets (wrangler secret put NOM) : JWT_SECRET, SETUP_CODE, MM_CALLBACK_SECRET,
+#                                     FLEXPAY_TOKEN, FLEXPAY_MERCHANT

@@ -1,7 +1,5 @@
-# Facturation REGIDESO / SNEL (PWA Flutter)
+# Facturation REGIDESO / SNEL (PWA Flutter + Worker Cloudflare)
 
-Voir les instructions dans la conversation. Build local :
-    flutter create . --platforms web --project-name facturation_rdc
-    flutter pub get
-    flutter run -d chrome
-    flutter build web --release
+Tout le déploiement est décrit dans DEPLOIEMENT.md.
+
+Tests du serveur : cd worker && node test/e2e.mjs

@@ -6,6 +6,7 @@ void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final store = Store();
   await store.load();
+  store.startAuto();
   runApp(App(store));
 }
 

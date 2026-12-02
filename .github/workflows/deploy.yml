@@ -17,8 +17,12 @@ jobs:
           channel: stable
           cache: true
       - run: flutter create . --platforms web --project-name facturation_rdc
+      - name: Nom de l'application installable (PWA)
+        run: |
+          sed -i 's/"name": "[^"]*"/"name": "Facturation REGIDESO SNEL"/; s/"short_name": "[^"]*"/"short_name": "Facturation"/' web/manifest.json
+          sed -i 's#<title>[^<]*</title>#<title>Facturation REGIDESO SNEL</title>#' web/index.html
       - run: flutter pub get
-      - run: flutter build web --release --base-href "/${{ github.event.repository.name }}/"
+      - run: flutter build web --release --base-href "/${{ github.event.repository.name }}/" --dart-define=API_URL=${{ vars.API_URL }}
       - uses: actions/upload-pages-artifact@v3
         with:
           path: build/web
