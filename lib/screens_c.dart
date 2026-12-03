@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'common.dart';
 import 'store.dart';
 import 'screens_b.dart';
+import 'ui.dart';
 
 // ---------- synchronisation ----------
 class SyncButton extends StatelessWidget {
@@ -171,6 +172,10 @@ class _UsersState extends State<UsersPage> {
                         if (v == 'reset') {
                           final r = await widget.s.updateUser(u['id'] as String, {'reset': true});
                           if (context.mounted) await showSecret(context, 'Nouveau mot de passe', '${u['username']}', r['password'] as String);
+                        } else if (v == 'delete') {
+                          final ok = await confirm(context, 'Supprimer le compte', 'Supprimer définitivement le compte « ${u['username']} » ? Ses actions passées restent dans le journal d\'audit.');
+                          if (ok != true) return;
+                          await widget.s.updateUser(u['id'] as String, {'delete': true});
                         } else {
                           await widget.s.updateUser(u['id'] as String, {'active': !active});
                         }
@@ -182,6 +187,7 @@ class _UsersState extends State<UsersPage> {
                     itemBuilder: (_) => [
                       const PopupMenuItem(value: 'reset', child: Text('Réinitialiser le mot de passe')),
                       PopupMenuItem(value: 'toggle', child: Text(active ? 'Désactiver' : 'Réactiver')),
+                      const PopupMenuItem(value: 'delete', child: Text('Supprimer le compte')),
                     ],
                   ),
                 );
@@ -265,6 +271,19 @@ class SettingsPage extends StatelessWidget {
             nt(c, 'REGIDESO : location de compteur (FC)', s.st.meterRent, (v) => s.st.meterRent = v),
             nt(c, 'SNEL : abonnement fixe (FC)', s.st.snelFixed, (v) => s.st.snelFixed = v),
             nt(c, 'SNEL : entretien compteur (FC)', s.st.snelMeter, (v) => s.st.snelMeter = v),
+            const Divider(),
+            ListTile(
+              leading: const Icon(Icons.auto_awesome),
+              title: const Text('Générer des données de démonstration'),
+              subtitle: const Text('8 abonnés, 3 mois de relevés, factures et paiements : idéal pour une présentation'),
+              onTap: () async {
+                final ok = await confirm(c, 'Données de démonstration', 'Ajoute des abonnés fictifs à la base partagée. À utiliser uniquement pour tester ou présenter. Continuer ?');
+                if (ok == true) {
+                  s.loadDemo();
+                  if (c.mounted) snack(c, 'Données de démonstration générées');
+                }
+              },
+            ),
             const Divider(),
             for (final u in ['R', 'S'])
               ExpansionTile(

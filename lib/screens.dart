@@ -1,8 +1,12 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'capture.dart';
+import 'charts.dart';
 import 'common.dart';
+import 'report_pdf.dart';
 import 'store.dart';
+import 'theme.dart';
+import 'ui.dart';
 import 'screens_b.dart';
 import 'screens_c.dart';
 
@@ -22,14 +26,24 @@ class _LoginState extends State<LoginPage> {
   String role = 'recouvreur';
   final user = TextEditingController(), pass = TextEditingController();
   String? err;
-  bool busy = false;
+  bool busy = false, initialized = true, hidePw = true;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.s.serverMode) {
+      widget.s.serverInitialized().then((v) {
+        if (mounted) setState(() => initialized = v);
+      });
+    }
+  }
 
   Future<void> enter() async {
     final s = widget.s;
     final u = user.text.trim();
     if (s.serverMode) {
       if (u.isEmpty || pass.text.isEmpty) {
-        setState(() => err = 'Identifiant et mot de passe requis');
+        setState(() => err = 'Saisissez votre identifiant et votre mot de passe');
         return;
       }
       setState(() {
@@ -49,7 +63,7 @@ class _LoginState extends State<LoginPage> {
     if (role == 'abonne') {
       final m = s.subs.where((x) => x.clientNo == u).toList();
       if (m.isEmpty) {
-        setState(() => err = 'N° client introuvable');
+        setState(() => err = 'N° client introuvable (chargez les données de démonstration)');
         return;
       }
       s.loginAbonne(m.first);
@@ -66,74 +80,184 @@ class _LoginState extends State<LoginPage> {
   Widget build(BuildContext context) {
     final s = widget.s;
     return Scaffold(
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420),
-          child: ListView(
-            shrinkWrap: true,
-            padding: const EdgeInsets.all(24),
-            children: [
-              const Icon(Icons.receipt_long, size: 64, color: Color(0xFF1565C0)),
-              const SizedBox(height: 8),
-              Text('Facturation Eau & Électricité',
-                  textAlign: TextAlign.center, style: Theme.of(context).textTheme.headlineSmall),
-              const Text('REGIDESO · SNEL', textAlign: TextAlign.center),
-              const SizedBox(height: 24),
-              if (!s.serverMode) ...[
-                SegmentedButton<String>(
-                  segments: const [
-                    ButtonSegment(value: 'abonne', label: Text('Abonné'), icon: Icon(Icons.person)),
-                    ButtonSegment(value: 'recouvreur', label: Text('Recouvreur'), icon: Icon(Icons.badge)),
-                    ButtonSegment(value: 'chef', label: Text('Chef'), icon: Icon(Icons.admin_panel_settings)),
-                  ],
-                  selected: {role},
-                  onSelectionChanged: (v) => setState(() {
-                    role = v.first;
-                    err = null;
-                  }),
-                ),
-                const SizedBox(height: 16),
-              ],
-              if (s.loginNotice.isNotEmpty)
-                Padding(padding: const EdgeInsets.only(bottom: 12), child: Text(s.loginNotice, style: const TextStyle(color: Colors.deepOrange))),
-              TextField(
-                controller: user,
-                autofillHints: const [AutofillHints.username],
-                onSubmitted: (_) => enter(),
-                decoration: InputDecoration(
-                  labelText: s.serverMode ? 'Identifiant (abonné : n° client)' : (role == 'abonne' ? 'N° client' : 'Votre nom'),
-                  border: const OutlineInputBorder(),
+      body: SingleChildScrollView(
+        child: Column(children: [
+          const BrandHeader(),
+          Transform.translate(
+            offset: const Offset(0, -48),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 460),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Card(
+                    elevation: 8,
+                    shadowColor: Colors.black26,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                        const Text('Connexion', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
+                        const SizedBox(height: 4),
+                        Text(
+                            s.serverMode
+                                ? "Utilisez l'identifiant remis par votre agence (abonné : votre n° client)."
+                                : 'Mode démonstration : choisissez un profil, saisissez un nom, puis entrez.',
+                            style: const TextStyle(color: Colors.black54)),
+                        const SizedBox(height: 18),
+                        if (!s.serverMode) ...[
+                          SegmentedButton<String>(
+                            showSelectedIcon: false,
+                            segments: const [
+                              ButtonSegment(value: 'abonne', label: Text('Abonné')),
+                              ButtonSegment(value: 'recouvreur', label: Text('Recouvreur')),
+                              ButtonSegment(value: 'chef', label: Text('Chef')),
+                            ],
+                            selected: {role},
+                            onSelectionChanged: (v) => setState(() {
+                              role = v.first;
+                              err = null;
+                            }),
+                          ),
+                          const SizedBox(height: 14),
+                        ],
+                        if (s.loginNotice.isNotEmpty)
+                          Container(
+                              margin: const EdgeInsets.only(bottom: 12),
+                              padding: const EdgeInsets.all(10),
+                              decoration: BoxDecoration(color: const Color(0xFFFFF3CD), borderRadius: BorderRadius.circular(10)),
+                              child: Text(s.loginNotice)),
+                        TextField(
+                          controller: user,
+                          autofillHints: const [AutofillHints.username],
+                          textInputAction: TextInputAction.next,
+                          decoration: InputDecoration(
+                            labelText: s.serverMode ? 'Identifiant' : (role == 'abonne' ? 'N° client (ex. 17491)' : 'Votre nom'),
+                            prefixIcon: const Icon(Icons.person_outline),
+                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+                          ),
+                        ),
+                        if (s.serverMode) ...[
+                          const SizedBox(height: 12),
+                          TextField(
+                            controller: pass,
+                            obscureText: hidePw,
+                            autofillHints: const [AutofillHints.password],
+                            onSubmitted: (_) => enter(),
+                            decoration: InputDecoration(
+                              labelText: 'Mot de passe',
+                              prefixIcon: const Icon(Icons.lock_outline),
+                              suffixIcon: IconButton(icon: Icon(hidePw ? Icons.visibility : Icons.visibility_off), onPressed: () => setState(() => hidePw = !hidePw)),
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+                            ),
+                          ),
+                        ],
+                        if (err != null)
+                          Padding(padding: const EdgeInsets.only(top: 10), child: Text(err!, style: const TextStyle(color: Colors.red, fontWeight: FontWeight.w600))),
+                        const SizedBox(height: 18),
+                        FilledButton(onPressed: busy ? null : enter, child: Text(busy ? 'Connexion…' : 'Se connecter')),
+                        if (s.serverMode && !initialized) ...[
+                          const Divider(height: 32),
+                          const Text("Ce serveur n'a pas encore d'administrateur.", style: TextStyle(fontWeight: FontWeight.w700)),
+                          const SizedBox(height: 8),
+                          FilledButton.tonalIcon(
+                              onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => SetupPage(s))),
+                              icon: const Icon(Icons.admin_panel_settings),
+                              label: const Text("Première installation : créer l'administrateur")),
+                        ],
+                        const SizedBox(height: 8),
+                        TextButton.icon(
+                            onPressed: () => showSyncDialog(context, s),
+                            icon: const Icon(Icons.cloud_sync, size: 18),
+                            label: const Text('Serveur de synchronisation')),
+                        if (!s.serverMode && s.subs.isEmpty)
+                          TextButton(onPressed: s.loadDemo, child: const Text('Charger des données de démonstration')),
+                      ]),
+                    ),
+                  ),
                 ),
               ),
-              if (s.serverMode) ...[
-                const SizedBox(height: 12),
-                TextField(
-                  controller: pass,
-                  obscureText: true,
-                  autofillHints: const [AutofillHints.password],
-                  onSubmitted: (_) => enter(),
-                  decoration: const InputDecoration(labelText: 'Mot de passe', border: OutlineInputBorder()),
-                ),
-              ],
-              if (err != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(err!, style: const TextStyle(color: Colors.red))),
-              const SizedBox(height: 16),
-              FilledButton(onPressed: busy ? null : enter, child: Text(busy ? 'Connexion…' : 'Se connecter')),
-              const SizedBox(height: 8),
-              TextButton.icon(
-                  onPressed: () => showSyncDialog(context, s),
-                  icon: const Icon(Icons.cloud_sync),
-                  label: const Text('Serveur de synchronisation')),
-              if (!s.serverMode && s.subs.isEmpty)
-                TextButton(onPressed: s.loadDemo, child: const Text('Charger des données de démonstration')),
-              if (!s.serverMode)
-                const Text('Mode démonstration local : aucun serveur configuré, aucune vraie authentification.',
-                    textAlign: TextAlign.center, style: TextStyle(color: Colors.grey, fontSize: 12)),
-            ],
+            ),
           ),
-        ),
+        ]),
       ),
     );
   }
+}
+
+/// Première installation : crée le compte administrateur grâce au code d'installation (secret SETUP_CODE du serveur).
+class SetupPage extends StatefulWidget {
+  final Store s;
+  const SetupPage(this.s, {super.key});
+  @override
+  State<SetupPage> createState() => _SetupState();
+}
+
+class _SetupState extends State<SetupPage> {
+  final code = TextEditingController(), name = TextEditingController(), user = TextEditingController();
+  final pw = TextEditingController(), pw2 = TextEditingController();
+  String? err;
+  bool busy = false;
+
+  Widget f(TextEditingController c, String l, IconData i, {bool secret = false}) => Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: TextField(
+          controller: c,
+          obscureText: secret,
+          decoration: InputDecoration(labelText: l, prefixIcon: Icon(i), border: OutlineInputBorder(borderRadius: BorderRadius.circular(14))),
+        ),
+      );
+
+  Future<void> submit() async {
+    if (code.text.isEmpty || user.text.trim().isEmpty || pw.text.length < 8) {
+      setState(() => err = "Renseignez le code d'installation, l'identifiant et un mot de passe de 8 caractères minimum");
+      return;
+    }
+    if (pw.text != pw2.text) {
+      setState(() => err = 'Les deux mots de passe sont différents');
+      return;
+    }
+    setState(() {
+      busy = true;
+      err = null;
+    });
+    final u = user.text.trim().toLowerCase();
+    final e = await widget.s.bootstrap(code.text, name.text.trim().isEmpty ? u : name.text.trim(), u, pw.text);
+    if (e != null) {
+      if (mounted) setState(() { busy = false; err = e; });
+      return;
+    }
+    final e2 = await widget.s.loginServer(u, pw.text);
+    if (!mounted) return;
+    if (e2 != null) {
+      setState(() { busy = false; err = e2; });
+      return;
+    }
+    Navigator.pop(context);
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text("Première installation")),
+        body: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 460),
+            child: ListView(padding: const EdgeInsets.all(20), children: [
+              const Text("Création de l'administrateur", style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+              const SizedBox(height: 6),
+              const Text("L'administrateur crée ensuite les chefs d'agence ; chaque chef crée les recouvreurs et les accès des abonnés. Le code d'installation est le secret SETUP_CODE configuré sur le serveur."),
+              const SizedBox(height: 18),
+              f(code, "Code d'installation", Icons.vpn_key, secret: true),
+              f(name, 'Nom complet', Icons.badge_outlined),
+              f(user, 'Identifiant (sans espace)', Icons.person_outline),
+              f(pw, 'Mot de passe (8 caractères min.)', Icons.lock_outline, secret: true),
+              f(pw2, 'Confirmer le mot de passe', Icons.lock_outline, secret: true),
+              if (err != null) Padding(padding: const EdgeInsets.only(bottom: 10), child: Text(err!, style: const TextStyle(color: Colors.red, fontWeight: FontWeight.w600))),
+              FilledButton(onPressed: busy ? null : submit, child: Text(busy ? 'Création…' : "Créer l'administrateur et me connecter")),
+            ]),
+          ),
+        ),
+      );
 }
 
 // ---------- espace personnel (recouvreur, chef, admin) ----------
@@ -149,7 +273,7 @@ class _StaffState extends State<StaffShell> {
   @override
   Widget build(BuildContext context) {
     final s = widget.s;
-    final pages = [DashboardTab(s), SubscribersTab(s), ReadingsTab(s), InvoicesTab(s), CutsTab(s)];
+    final pages = [DashboardTab(s, onGo: (k) => setState(() => i = k)), SubscribersTab(s), ReadingsTab(s), InvoicesTab(s), CutsTab(s)];
     const titles = ['Accueil', 'Abonnés', 'Relevés', 'Factures', 'Coupures'];
     return Scaffold(
       appBar: AppBar(title: Text(titles[i]), actions: [
@@ -189,80 +313,142 @@ class _StaffState extends State<StaffShell> {
 
 class DashboardTab extends StatelessWidget {
   final Store s;
-  const DashboardTab(this.s, {super.key});
+  final void Function(int) onGo;
+  const DashboardTab(this.s, {super.key, required this.onGo});
+
   @override
   Widget build(BuildContext context) => Live(s, (c) {
-        final unpaid = s.invoices.where((i) => !i.cancelled).fold<double>(0, (a, i) => a + i.balance);
         final t = DateTime.now();
         final today = s.payments
             .where((p) => p.date.year == t.year && p.date.month == t.month && p.date.day == t.day)
             .fold<double>(0, (a, p) => a + p.amountCdf);
+        final unpaidCount = s.invoices.where((i) => !i.cancelled && i.balance > 0.009).length;
         final pend = s.corrections.where((x) => x.status == 'pending').toList();
         final proposed = s.cuts.where((o) => o.status == 'proposed').length;
         final rateOld = s.st.rateAt == 0 || t.difference(DateTime.fromMillisecondsSinceEpoch(s.st.rateAt)).inHours > 36;
-        return ListView(padding: const EdgeInsets.all(12), children: [
-          Text('Bonjour ${s.user}', style: Theme.of(c).textTheme.headlineSmall),
-          const SizedBox(height: 8),
-          Wrap(spacing: 8, runSpacing: 8, children: [
-            stat('Abonnés', '${s.subs.length}', Icons.people),
-            stat('Impayés', cdf(unpaid), Icons.warning_amber),
-            stat("Encaissé aujourd'hui", cdf(today), Icons.payments),
-            stat('Abonnés coupés', '${s.subs.where((x) => x.status == 'coupé').length}', Icons.power_off),
-          ]),
-          Card(
-            child: ListTile(
-              leading: const Icon(Icons.currency_exchange),
-              title: Text('Taux : 1 USD = ${fmt(s.st.rate, 0)} FC'),
-              subtitle: Text(s.st.rateAt == 0
-                  ? "Jamais mis à jour par le chef d'agence"
-                  : 'Mis à jour le ${fdate(DateTime.fromMillisecondsSinceEpoch(s.st.rateAt))}'),
-              trailing: rateOld ? const Icon(Icons.warning, color: Colors.orange) : null,
+        final byU = s.unpaidByUtility();
+        final methods = s.paymentsByMethod().entries.toList()..sort((a, b) => b.value.compareTo(a.value));
+        final debtors = s.topDebtors(5);
+        Widget heroStat(String l, String v) => Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(l, style: const TextStyle(color: Colors.white70, fontSize: 12)),
+          const SizedBox(height: 2),
+          FittedBox(fit: BoxFit.scaleDown, child: Text(v, style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w800))),
+        ]));
+        return ListView(padding: const EdgeInsets.fromLTRB(12, 8, 12, 28), children: [
+          Container(
+            padding: const EdgeInsets.all(20),
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(colors: [Color(0xFF0A3D91), kBlue, kTeal], begin: Alignment.topLeft, end: Alignment.bottomRight),
+              borderRadius: BorderRadius.circular(24),
+              boxShadow: const [BoxShadow(color: Color(0x330B5FD6), blurRadius: 18, offset: Offset(0, 8))],
             ),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                Expanded(child: Text('Bonjour, ${s.user}', style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w800), overflow: TextOverflow.ellipsis)),
+                RoleChip(s.role),
+              ]),
+              const SizedBox(height: 2),
+              Text(fdateLong(t), style: const TextStyle(color: Colors.white70)),
+              const SizedBox(height: 18),
+              Row(children: [heroStat('À recouvrer', cdf(s.unpaidTotal)), heroStat("Encaissé aujourd'hui", cdf(today))]),
+            ]),
           ),
-          if (!s.isChef && pend.isNotEmpty)
-            Card(child: ListTile(leading: const Icon(Icons.hourglass_top), title: Text('${pend.length} correction(s) de relevé en attente de validation du chef'))),
-          if (s.isChef && proposed > 0)
-            Card(child: ListTile(leading: const Icon(Icons.power_off), title: Text('$proposed proposition(s) de coupure à valider'), subtitle: const Text('Onglet Coupures'))),
-          if (s.isChef && pend.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Text('Corrections de relevés à valider (${pend.length})', style: Theme.of(c).textTheme.titleMedium),
+          const SizedBox(height: 12),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(children: [
+              QuickAction(Icons.speed, 'Nouveau relevé', () => onGo(2)),
+              QuickAction(Icons.person_add_alt, 'Nouvel abonné', () => Navigator.push(c, MaterialPageRoute(builder: (_) => SubscriberForm(s)))),
+              QuickAction(Icons.receipt_long, 'Factures', () => onGo(3)),
+              QuickAction(Icons.power_off, 'Coupures', () => onGo(4)),
+              QuickAction(Icons.picture_as_pdf, 'Rapport PDF', () => printReport(s)),
+            ]),
+          ),
+          const SizedBox(height: 12),
+          LayoutBuilder(builder: (_, cons) {
+            final w = (cons.maxWidth - 8) / 2;
+            return Wrap(spacing: 8, runSpacing: 8, children: [
+              KpiTile(icon: Icons.people, color: kBlue, label: 'Abonnés actifs', value: '${s.activeSubs.length}', width: w, onTap: () => onGo(1)),
+              KpiTile(icon: Icons.receipt_long, color: Colors.deepOrange, label: 'Factures impayées', value: '$unpaidCount', width: w, onTap: () => onGo(3)),
+              KpiTile(icon: Icons.trending_up, color: kTeal, label: 'Taux de recouvrement', value: '${fmt(s.recoveryRate, 1)} %', width: w),
+              KpiTile(icon: Icons.power_off, color: Colors.redAccent, label: 'Abonnés coupés', value: '${s.activeSubs.where((x) => x.status == 'coupé').length}', width: w, onTap: () => onGo(4)),
+            ]);
+          }),
+          if (s.isChef && (pend.isNotEmpty || proposed > 0)) ...[
+            const SectionTitle('À valider'),
+            if (proposed > 0)
+              panel(margin: const EdgeInsets.symmetric(vertical: 3), child: ListTile(leading: const Icon(Icons.power_off, color: Colors.redAccent), title: Text('$proposed proposition(s) de coupure'), trailing: const Icon(Icons.chevron_right), onTap: () => onGo(4))),
             ...pend.map((x) {
               final rd = s.readings.where((r) => r.id == x.readingId).firstOrNull;
-              return Card(
+              return panel(
+                margin: const EdgeInsets.symmetric(vertical: 3),
                 child: ListTile(
                   title: Text('${s.sub(x.subId).name} : index ${rd == null ? '?' : fmt(rd.newIndex, 0)} → ${fmt(x.newIndex, 0)}'),
                   subtitle: Text('Motif : ${x.reason}\nDemandé par ${x.by} le ${fdate(x.date)}'),
                   isThreeLine: true,
                   trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                    IconButton(
-                        tooltip: 'Approuver',
-                        icon: const Icon(Icons.check_circle, color: Colors.green),
-                        onPressed: () {
-                          final e = s.decideCorrection(x, true);
-                          if (e != null) snack(c, e);
-                        }),
-                    IconButton(
-                        tooltip: 'Refuser',
-                        icon: const Icon(Icons.cancel, color: Colors.red),
-                        onPressed: () {
-                          final e = s.decideCorrection(x, false);
-                          if (e != null) snack(c, e);
-                        }),
+                    IconButton(tooltip: 'Approuver', icon: const Icon(Icons.check_circle, color: Colors.green), onPressed: () {
+                      final e = s.decideCorrection(x, true);
+                      if (e != null) snack(c, e);
+                    }),
+                    IconButton(tooltip: 'Refuser', icon: const Icon(Icons.cancel, color: Colors.red), onPressed: () {
+                      final e = s.decideCorrection(x, false);
+                      if (e != null) snack(c, e);
+                    }),
                   ]),
                 ),
               );
             }),
           ],
-          const SizedBox(height: 16),
-          Text('Derniers paiements', style: Theme.of(c).textTheme.titleMedium),
-          if (s.payments.isEmpty) const Padding(padding: EdgeInsets.all(16), child: Text('Aucun paiement enregistré.')),
-          ...s.payments.take(10).map((p) => ListTile(
+          if (!s.isChef && pend.isNotEmpty)
+            panel(margin: const EdgeInsets.only(top: 12), child: ListTile(leading: const Icon(Icons.hourglass_top), title: Text('${pend.length} correction(s) de relevé en attente du chef'))),
+          const SectionTitle('Facturé et encaissé · 6 derniers mois'),
+          panel(margin: EdgeInsets.zero, child: Padding(padding: const EdgeInsets.all(16), child: BarPairChart(s.monthlyStats(6)))),
+          const SectionTitle('Impayés par fournisseur'),
+          panel(
+              margin: EdgeInsets.zero,
+              child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: DonutChart(
+                    [DonutPart('REGIDESO (eau)', byU['R'] ?? 0, kBlue), DonutPart('SNEL (électricité)', byU['S'] ?? 0, const Color(0xFFF9A825))],
+                    center: cdf(s.unpaidTotal).replaceAll(' FC', ''),
+                    caption: 'FC impayés',
+                  ))),
+          const SectionTitle('Encaissements par mode de paiement'),
+          panel(margin: EdgeInsets.zero, child: Padding(padding: const EdgeInsets.all(16), child: RankBars(methods.map((e) => MapEntry(e.key, e.value)).toList(), color: kTeal))),
+          const SectionTitle('Principaux débiteurs'),
+          if (debtors.isEmpty) panel(margin: EdgeInsets.zero, child: const EmptyState(Icons.verified, 'Aucun impayé')),
+          ...debtors.map((e) => panel(
+              margin: const EdgeInsets.symmetric(vertical: 3),
+              child: ListTile(
+                leading: CircleAvatar(backgroundColor: uColor(e.key.utility), child: Icon(e.key.utility == 'R' ? Icons.water_drop : Icons.bolt, size: 18, color: e.key.utility == 'R' ? Colors.white : Colors.black)),
+                title: Text(e.key.name),
+                subtitle: Text('N° ${e.key.clientNo} · ${s.overdueInvoices(e.key.id).length} facture(s) échue(s)'),
+                trailing: Text(cdf(e.value), style: const TextStyle(fontWeight: FontWeight.w800, color: Colors.deepOrange)),
+                onTap: () => Navigator.push(c, MaterialPageRoute(builder: (_) => SubscriberPage(s, e.key.id))),
+              ))),
+          const SectionTitle('Derniers paiements'),
+          if (s.payments.isEmpty) panel(margin: EdgeInsets.zero, child: const EmptyState(Icons.payments_outlined, 'Aucun paiement enregistré')),
+          ...s.payments.take(8).map((p) => panel(
+              margin: const EdgeInsets.symmetric(vertical: 3),
+              child: ListTile(
                 dense: true,
                 leading: const Icon(Icons.check_circle, color: Colors.green),
                 title: Text(s.sub(p.subId).name),
                 subtitle: Text('${p.method} · ${fdate(p.date)}'),
-                trailing: Text(cdf(p.amountCdf)),
-              )),
+                trailing: Text(cdf(p.amountCdf), style: const TextStyle(fontWeight: FontWeight.w700)),
+              ))),
+          const SizedBox(height: 8),
+          panel(
+            margin: EdgeInsets.zero,
+            child: ListTile(
+              leading: const Icon(Icons.currency_exchange),
+              title: Text('Taux : 1 USD = ${fmt(s.st.rate, 0)} FC'),
+              subtitle: Text(s.st.rateAt == 0 ? "Jamais mis à jour par le chef d'agence" : 'Mis à jour le ${fdate(DateTime.fromMillisecondsSinceEpoch(s.st.rateAt))}'),
+              trailing: rateOld ? const Icon(Icons.warning, color: Colors.orange) : null,
+            ),
+          ),
         ]);
       });
 }
@@ -283,6 +469,7 @@ class _SubListState extends State<SubList> {
   Widget build(BuildContext context) => Live(widget.s, (c) {
         final list = widget.s.subs
             .where((x) =>
+                !x.archived &&
                 (!widget.readingMode || !x.prepaid) &&
                 (f.isEmpty || x.utility == f) &&
                 (q.isEmpty || '${x.name} ${x.clientNo} ${x.meterNo}'.toLowerCase().contains(q.toLowerCase())))
@@ -303,12 +490,12 @@ class _SubListState extends State<SubList> {
           ]),
           Expanded(
             child: list.isEmpty
-                ? const Center(child: Text('Aucun abonné'))
+                ? const EmptyState(Icons.people_outline, 'Aucun abonné')
                 : ListView.builder(
                     itemCount: list.length,
                     itemBuilder: (_, k) {
                       final x = list[k];
-                      return ListTile(
+                      return panel(child: ListTile(
                         leading: CircleAvatar(
                             backgroundColor: uColor(x.utility),
                             child: Icon(x.utility == 'R' ? Icons.water_drop : Icons.bolt,
@@ -324,7 +511,7 @@ class _SubListState extends State<SubList> {
                                 Text(x.status, style: TextStyle(color: x.status == 'actif' ? Colors.green : Colors.red)),
                               ]),
                         onTap: () => widget.onTap(x),
-                      );
+                      ));
                     },
                   ),
           ),
@@ -432,6 +619,25 @@ class SubscriberPage extends StatelessWidget {
                   label: const Text('Nouveau relevé')),
             const SizedBox(height: 8),
             PlanCard(s, x),
+            if (s.isChef)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: OutlinedButton.icon(
+                  icon: const Icon(Icons.delete_outline, color: Colors.red),
+                  label: const Text("Supprimer l'abonné", style: TextStyle(color: Colors.red)),
+                  onPressed: () async {
+                    final ok = await confirm(c, "Supprimer l'abonné", "${x.name} sera retiré des listes. Son historique de facturation est conservé. Continuer ?");
+                    if (ok != true) return;
+                    final e = s.archiveSub(x);
+                    if (!c.mounted) return;
+                    if (e != null) {
+                      snack(c, e);
+                    } else {
+                      Navigator.pop(c);
+                    }
+                  },
+                ),
+              ),
             if (s.isChef && s.serverMode)
               Padding(
                 padding: const EdgeInsets.only(top: 8),

@@ -33,25 +33,25 @@ List<String> cats(String u) => u == 'R'
 
 class Subscriber {
   String id, utility, name, phone, address, quarter, clientNo, siteNo, meterNo, category, status;
-  bool meterWorking, prepaid;
+  bool meterWorking, prepaid, archived;
   double forfait, lastIndex;
   Subscriber({
     required this.id, required this.utility, required this.name, this.phone = '',
     this.address = '', this.quarter = '', required this.clientNo, this.siteNo = '',
     this.meterNo = '', required this.category, this.status = 'actif',
-    this.meterWorking = true, this.prepaid = false, this.forfait = 0, this.lastIndex = 0,
+    this.meterWorking = true, this.prepaid = false, this.archived = false, this.forfait = 0, this.lastIndex = 0,
   });
   Map<String, dynamic> toJson() => {
         'id': id, 'utility': utility, 'name': name, 'phone': phone, 'address': address,
         'quarter': quarter, 'clientNo': clientNo, 'siteNo': siteNo, 'meterNo': meterNo,
-        'category': category, 'status': status, 'meterWorking': meterWorking, 'prepaid': prepaid,
+        'category': category, 'status': status, 'meterWorking': meterWorking, 'prepaid': prepaid, 'archived': archived,
         'forfait': forfait, 'lastIndex': lastIndex,
       };
   factory Subscriber.fromJson(Map<String, dynamic> j) => Subscriber(
         id: j['id'], utility: j['utility'], name: j['name'], phone: j['phone'],
         address: j['address'], quarter: j['quarter'], clientNo: j['clientNo'],
         siteNo: j['siteNo'], meterNo: j['meterNo'], category: j['category'],
-        status: j['status'], meterWorking: j['meterWorking'], prepaid: j['prepaid'] ?? false,
+        status: j['status'], meterWorking: j['meterWorking'], prepaid: j['prepaid'] ?? false, archived: j['archived'] ?? false,
         forfait: (j['forfait'] as num).toDouble(), lastIndex: (j['lastIndex'] as num).toDouble(),
       );
 }
@@ -287,6 +287,12 @@ class Plan {
             .toList());
 }
 
+class MonthStat {
+  final String label;
+  final double billed, collected;
+  MonthStat(this.label, this.billed, this.collected);
+}
+
 class ApiError implements Exception {
   final int code;
   final String msg;
@@ -486,6 +492,27 @@ class Store extends ChangeNotifier {
       return e.msg;
     } catch (e) {
       return 'Serveur injoignable : vérifiez la connexion ($e)';
+    }
+  }
+
+  /// Le serveur a-t-il déjà un administrateur ? (en cas d'erreur réseau on suppose que oui)
+  Future<bool> serverInitialized() async {
+    try {
+      return (await api('GET', '/auth/status', auth: false))['initialized'] == true;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  Future<String?> bootstrap(String code, String name, String username, String password) async {
+    try {
+      await api('POST', '/auth/bootstrap',
+          body: {'setup_code': code, 'name': name, 'username': username, 'password': password}, auth: false);
+      return null;
+    } on ApiError catch (e) {
+      return e.msg;
+    } catch (e) {
+      return 'Serveur injoignable ($e)';
     }
   }
 
@@ -789,6 +816,72 @@ class Store extends ChangeNotifier {
     notifyListeners();
   }
 
+  List<Subscriber> get activeSubs => subs.where((x) => !x.archived).toList();
+
+  /// Suppression d'un abonné : archivage (l'historique comptable est conservé). Réservé au chef.
+  String? archiveSub(Subscriber x) {
+    if (!isChef) return "Réservé au chef d'agence";
+    final due = totalDue(x.id);
+    if (due > 0.009) return 'Cet abonné a encore ${fmt(due)} FC à payer : soldez ou annulez ses factures avant suppression';
+    final i = subs.indexWhere((e) => e.id == x.id);
+    if (i < 0) return 'Abonné introuvable';
+    subs[i].archived = true;
+    mark('sub', x.id);
+    log("Suppression (archivage) de l'abonné ${x.name}");
+    save();
+    notifyListeners();
+    return null;
+  }
+
+  // ---------- statistiques du tableau de bord ----------
+  Iterable<Invoice> get _live => invoices.where((i) => !i.cancelled);
+  double get billedTotal => _live.fold<double>(0, (a, i) => a + i.total);
+  double get collectedTotal => _live.fold<double>(0, (a, i) => a + i.paid);
+  double get unpaidTotal => _live.fold<double>(0, (a, i) => a + i.balance);
+  double get recoveryRate => billedTotal <= 0 ? 0 : collectedTotal / billedTotal * 100;
+
+  List<MonthStat> monthlyStats(int n) {
+    const names = ['janv', 'févr', 'mars', 'avr', 'mai', 'juin', 'juil', 'août', 'sept', 'oct', 'nov', 'déc'];
+    final now = DateTime.now();
+    return [
+      for (var k = n - 1; k >= 0; k--)
+        () {
+          final d = DateTime(now.year, now.month - k, 1);
+          bool same(DateTime x) => x.year == d.year && x.month == d.month;
+          return MonthStat(
+              names[d.month - 1],
+              _live.where((i) => same(i.date)).fold<double>(0, (a, i) => a + i.total),
+              payments.where((p) => same(p.date)).fold<double>(0, (a, p) => a + p.amountCdf));
+        }(),
+    ];
+  }
+
+  Map<String, double> unpaidByUtility() {
+    final m = <String, double>{'R': 0, 'S': 0};
+    for (final i in _live) {
+      m[i.utility] = (m[i.utility] ?? 0) + i.balance;
+    }
+    return m;
+  }
+
+  Map<String, double> paymentsByMethod() {
+    final m = <String, double>{};
+    for (final p in payments) {
+      m[p.method] = (m[p.method] ?? 0) + p.amountCdf;
+    }
+    return m;
+  }
+
+  List<MapEntry<Subscriber, double>> topDebtors(int n) {
+    final m = <String, double>{};
+    for (final i in _live) {
+      m[i.subId] = (m[i.subId] ?? 0) + i.balance;
+    }
+    final l = m.entries.where((e) => e.value > 0.009).map((e) => MapEntry(sub(e.key), e.value)).toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    return l.take(n).toList();
+  }
+
   // ---------- calcul ----------
   List<InvLine> computeLines(Subscriber s, double cons) {
     final lines = <InvLine>[];
@@ -945,18 +1038,20 @@ class Store extends ChangeNotifier {
       invoices.where((i) => i.subId == subId && !i.cancelled).fold<double>(0, (a, i) => a + i.balance);
 
   /// Paiement enregistré localement (espèces / banque) ; le Mobile Money passe par le serveur.
-  Payment pay(Invoice inv, double amount, String cur, String method) {
+  Payment pay(Invoice inv, double amount, String cur, String method, {DateTime? date, bool quiet = false}) {
     inv = invoices.firstWhere((i) => i.id == inv.id, orElse: () => inv);
     var c = cur == 'USD' ? r2(amount * st.rate) : amount;
     c = r2(math.min(c, inv.balance));
     inv.paid = r2(inv.paid + c);
     final p = Payment(id: newId(), invoiceId: inv.id, subId: inv.subId, amountCdf: c, orig: amount,
-        currency: cur, method: method, date: DateTime.now(), agent: user);
+        currency: cur, method: method, date: date ?? DateTime.now(), agent: user);
     payments.insert(0, p);
     mark('payment', p.id);
     log('Paiement ${fmt(c)} FC ($method) sur ${inv.number}');
-    save();
-    notifyListeners();
+    if (!quiet) {
+      save();
+      notifyListeners();
+    }
     return p;
   }
 
@@ -1035,7 +1130,7 @@ class Store extends ChangeNotifier {
   }
 
   List<Subscriber> cutCandidates() => subs
-      .where((x) => !x.prepaid && x.status == 'actif' &&
+      .where((x) => !x.prepaid && !x.archived && x.status == 'actif' &&
           !cuts.any((o) => o.subId == x.id && (o.status == 'proposed' || o.status == 'ordered' || o.status == 'cut')) &&
           overdueCount(x.id) >= st.cutThreshold)
       .toList();
@@ -1099,20 +1194,44 @@ class Store extends ChangeNotifier {
     notifyListeners();
   }
 
-  // ---------- données de démonstration (mode local sans serveur) ----------
+  // ---------- données de démonstration (présentation) ----------
   void seed() {
-    final a = Subscriber(id: 's1', utility: 'R', name: 'M. MUZINGA KAMWENE', address: '12 Av des Collines',
-        quarter: 'Kalemie B.A. Kataki I', clientNo: '17491', siteNo: '440006013', meterNo: '445-177130',
-        category: 'Domestique', lastIndex: 600);
-    final b = Subscriber(id: 's2', utility: 'S', name: 'Mme AMINA BAHATI', address: 'Av. de la Paix',
-        quarter: 'Himbi, Goma', clientNo: '30211', siteNo: 'SN-0004521', meterNo: 'EL-889120',
-        category: 'Domestique (BT)', lastIndex: 1200);
-    subs.addAll([a, b]);
-    mark('sub', 's1');
-    mark('sub', 's2');
+    final rows = [
+      ['M. MUZINGA KAMWENE', 'R', 'Domestique', 'Kalemie B.A. Kataki I', '17491', '440006013', '445-177130'],
+      ['Mme AMINA BAHATI', 'S', 'Domestique (BT)', 'Himbi', '30211', 'SN-0004521', 'EL-889120'],
+      ['M. JEAN KAMBALE', 'R', 'Domestique', 'Katindo', '17502', '440006120', '445-177211'],
+      ['Mme GRACE MUKESHIMANA', 'R', 'Commercial', 'Ndosho', '17533', '440006377', '445-178002'],
+      ['M. PATRICK SHABANI', 'S', 'Domestique (BT)', 'Mabanga', '30288', 'SN-0004702', 'EL-889455'],
+      ['Mme ESPERANCE NEEMA', 'R', 'Domestique', 'Virunga', '17571', '440006540', '445-178519'],
+      ['M. DIEUDONNE MUHINDO', 'S', 'Commercial', 'Himbi', '30317', 'SN-0004866', 'EL-890002'],
+      ['Mme CHANTAL BAHATI', 'R', 'Borne-fontaine', 'Les Volcans', '17610', '440006802', '445-178900'],
+    ];
     final n = DateTime.now();
-    createReading(a, newIndex: 640, date: DateTime(n.year, n.month - 3, 28), quiet: true);
-    createReading(a, newIndex: 683, date: DateTime(n.year, n.month - 2, 28), quiet: true);
-    createReading(b, newIndex: 1290, date: DateTime(n.year, n.month - 2, 28), quiet: true);
+    // Schéma de paiement par abonné : 1 = payé, 0.5 = acompte, 0 = impayé (du mois -3 au mois -1)
+    const plan = [
+      [0.0, 0.0, 0.0], [1.0, 1.0, 0.0], [1.0, 1.0, 1.0], [1.0, 0.5, 0.0],
+      [1.0, 1.0, 1.0], [1.0, 0.0, 0.0], [1.0, 1.0, 1.0], [1.0, 1.0, 0.0],
+    ];
+    for (var i = 0; i < rows.length; i++) {
+      final r = rows[i];
+      final x = Subscriber(
+          id: 'demo${i + 1}', utility: r[1], name: r[0], category: r[2], quarter: r[3], clientNo: r[4], siteNo: r[5], meterNo: r[6],
+          address: 'Av. ${r[3]} n° ${10 + i * 3}', phone: '09${10000000 + i * 1111111}',
+          lastIndex: r[1] == 'R' ? 600.0 + i * 40 : 1200.0 + i * 90);
+      subs.add(x);
+      mark('sub', x.id);
+      var idx = x.lastIndex;
+      for (var k = 0; k < 3; k++) {
+        final cons = (r[1] == 'R' ? 14 : 70) + ((i * 7 + k * 5) % (r[1] == 'R' ? 26 : 60));
+        idx += cons;
+        final d = DateTime(n.year, n.month - (3 - k), 5 + i);
+        final inv = createReading(x, newIndex: idx.toDouble(), date: d, quiet: true);
+        final frac = plan[i][k];
+        if (frac > 0) {
+          pay(inv, inv.total * frac, 'CDF', i % 2 == 0 ? 'Espèces' : 'Banque', date: d.add(Duration(days: 3 + i)), quiet: true);
+        }
+      }
+    }
+    log('Données de démonstration générées');
   }
 }

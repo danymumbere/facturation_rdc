@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'store.dart';
 import 'screens.dart';
+import 'theme.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -20,7 +21,7 @@ class App extends StatelessWidget {
         builder: (_, __) => MaterialApp(
           title: 'Facturation Eau & Électricité',
           debugShowCheckedModeBanner: false,
-          theme: ThemeData(colorSchemeSeed: const Color(0xFF1565C0), useMaterial3: true),
+          theme: buildTheme(),
           home: store.role.isEmpty
               ? LoginPage(store)
               : (store.role == 'abonne' ? AbonneShell(store) : StaffShell(store)),

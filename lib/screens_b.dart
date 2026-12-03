@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'common.dart';
 import 'pdf_invoice.dart';
 import 'store.dart';
+import 'ui.dart';
 import 'screens.dart' show SubscriberPage;
 
 // ---------- factures ----------
@@ -13,7 +14,7 @@ class InvoiceTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final x = s.sub(i.subId);
     final col = i.status == 'Soldée' ? Colors.green : (i.status == 'Annulée' ? Colors.grey : Colors.red);
-    return ListTile(
+    return panel(child: ListTile(
       leading: CircleAvatar(
           backgroundColor: uColor(i.utility),
           child: Icon(i.utility == 'R' ? Icons.water_drop : Icons.bolt, color: i.utility == 'R' ? Colors.white : Colors.black)),
@@ -24,7 +25,7 @@ class InvoiceTile extends StatelessWidget {
         Text(i.status, style: TextStyle(color: col)),
       ]),
       onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => InvoicePage(s, i.id))),
-    );
+    ));
   }
 }
 
@@ -59,7 +60,7 @@ class _InvoicesState extends State<InvoicesTab> {
           ]),
           Expanded(
               child: list.isEmpty
-                  ? const Center(child: Text('Aucune facture'))
+                  ? const EmptyState(Icons.receipt_long_outlined, 'Aucune facture')
                   : ListView.builder(itemCount: list.length, itemBuilder: (_, k) => InvoiceTile(widget.s, list[k]))),
         ]);
       });

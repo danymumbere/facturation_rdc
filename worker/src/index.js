@@ -73,6 +73,7 @@ async function route(req, env) {
   const p = url.pathname;
   if (p === '/health') return J({ ok: true });
   if (!env.JWT_SECRET) return J({ error: 'JWT_SECRET non configuré' }, 500);
+  if (p === '/auth/status') return J({ initialized: (await env.DB.prepare('SELECT COUNT(*) c FROM users').first()).c > 0 });
   if (p === '/auth/bootstrap' && req.method === 'POST') return bootstrap(req, env, J);
   if (p === '/auth/login' && req.method === 'POST') return login(req, env, J);
   if (p === '/mm/callback') return mmCallback(req, env, url, J);
@@ -83,6 +84,7 @@ async function route(req, env) {
   if (p === '/auth/password' && req.method === 'POST') return changePassword(req, env, u, J);
   if (p.startsWith('/admin/users')) return adminUsers(req, env, u, p, J);
   if (p === '/sync' && req.method === 'POST') return sync(req, env, u, J);
+  if (p.startsWith('/api/') && req.method === 'GET') return restApi(env, u, p, url, J);
   if (p.startsWith('/photo/') && req.method === 'GET') return photo(env, u, decodeURIComponent(p.slice(7)), J);
   if (p === '/mm/initiate' && req.method === 'POST') return mmInitiate(req, env, u, url.origin, J);
   if (p.startsWith('/mm/status/') && req.method === 'GET') return mmStatus(env, u, p.slice(11), J);
@@ -180,6 +182,11 @@ async function adminUsers(req, env, u, p, J) {
     const t = await env.DB.prepare('SELECT * FROM users WHERE id=?').bind(m[1]).first();
     if (!t) return J({ error: 'introuvable' }, 404);
     if (!manageable.includes(t.role)) return J({ error: 'non autorisé' }, 403);
+    if (b.delete === true) {
+      if (t.id === u.id) return J({ error: 'vous ne pouvez pas supprimer votre propre compte' }, 400);
+      await env.DB.prepare('DELETE FROM users WHERE id=?').bind(t.id).run();
+      return J({ ok: true });
+    }
     if (t.id === u.id && b.active === false) return J({ error: 'vous ne pouvez pas vous désactiver' }, 400);
     if (typeof b.active === 'boolean') await env.DB.prepare('UPDATE users SET active=? WHERE id=?').bind(b.active ? 1 : 0, t.id).run();
     if (b.name) await env.DB.prepare('UPDATE users SET name=? WHERE id=?').bind(String(b.name), t.id).run();
@@ -208,7 +215,7 @@ function check(role, c, ex) {
     case 'settings': case 'plan': return chef ? null : 'réservé au chef';
     case 'sub':
       if (!ex || chef) return null;
-      for (const f of ['category', 'utility', 'clientNo', 'forfait', 'meterWorking', 'prepaid']) if (d[f] !== ex[f]) return `le champ ${f} est réservé au chef`;
+      for (const f of ['category', 'utility', 'clientNo', 'forfait', 'meterWorking', 'prepaid', 'archived']) if (d[f] !== ex[f]) return `le champ ${f} est réservé au chef`;
       return null;
     case 'reading': return !ex || chef ? null : 'correction de relevé réservée au chef';
     case 'invoice':
@@ -225,6 +232,73 @@ function check(role, c, ex) {
     case 'audit': case 'photo': return ex ? 'non modifiable' : null;
   }
   return 'type inconnu';
+}
+
+// ---------- projection relationnelle ----------
+const PROJ = {
+  sub: ['subscribers', (d) => ({ client_no: d.clientNo, name: d.name, utility: d.utility, category: d.category, quarter: d.quarter,
+    meter_no: d.meterNo, status: d.status, prepaid: d.prepaid ? 1 : 0, archived: d.archived ? 1 : 0, last_index: Number(d.lastIndex) || 0 })],
+  invoice: ['invoices', (d) => ({ number: d.number, sub_id: d.subId, utility: d.utility, kind: d.kind, period: d.period, ht: Number(d.ht) || 0,
+    tva: Number(d.tva) || 0, penalty: Number(d.penalty) || 0, total: r2((Number(d.ht) || 0) + (Number(d.tva) || 0) + (Number(d.penalty) || 0)),
+    cancelled: d.cancelled ? 1 : 0, date: d.date, due: d.due })],
+  payment: ['payments', (d) => ({ invoice_id: d.invoiceId, sub_id: d.subId, amount_cdf: Number(d.amountCdf) || 0, method: d.method, agent: d.agent, date: d.date })],
+  reading: ['readings', (d) => ({ sub_id: d.subId, invoice_id: d.invoiceId, period: d.period, old_index: Number(d.oldIndex) || 0,
+    new_index: Number(d.newIndex) || 0, consumption: Number(d.consumption) || 0, anomaly: d.anomaly, lat: d.lat, lng: d.lng,
+    photo_id: d.photoId, agent: d.agent, date: d.date })],
+};
+function projStmt(env, c, updatedAt) {
+  const p = PROJ[c.kind];
+  if (!p) return null;
+  const row = { id: c.id, ...p[1](c.data), updated_at: updatedAt };
+  const cols = Object.keys(row);
+  const set = cols.filter((k) => k !== 'id').map((k) => `${k}=excluded.${k}`).join(',');
+  return env.DB.prepare(`INSERT INTO ${p[0]} (${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})
+    ON CONFLICT(id) DO UPDATE SET ${set} WHERE excluded.updated_at >= ${p[0]}.updated_at`).bind(...cols.map((k) => row[k] ?? null));
+}
+
+// ---------- API REST de consultation (personnel) ----------
+const UNPAID = '(SELECT invoice_id, SUM(amount_cdf) s FROM payments GROUP BY invoice_id)';
+async function restApi(env, u, p, url, J) {
+  if (!STAFF.has(u.role)) return J({ error: 'réservé au personnel' }, 403);
+  const q = url.searchParams;
+  const page = Math.max(1, Number(q.get('page')) || 1), size = Math.min(100, Number(q.get('size')) || 20);
+  const like = '%' + (q.get('q') || '') + '%';
+  if (p === '/api/stats') {
+    const one = async (sql) => (await env.DB.prepare(sql).first()) || {};
+    const all = async (sql) => (await env.DB.prepare(sql).all()).results;
+    const [subs, billed, paid] = [
+      await one('SELECT COUNT(*) n FROM subscribers WHERE archived=0'),
+      await one('SELECT COALESCE(SUM(total),0) s FROM invoices WHERE cancelled=0'),
+      await one('SELECT COALESCE(SUM(p.amount_cdf),0) s FROM payments p JOIN invoices i ON i.id=p.invoice_id WHERE i.cancelled=0'),
+    ];
+    return J({
+      subscribers: subs.n, billed: billed.s, collected: paid.s, unpaid: r2(billed.s - paid.s),
+      recovery_rate: billed.s ? r2((paid.s / billed.s) * 100) : 0,
+      monthly_billed: await all('SELECT substr(date,1,7) month, SUM(total) amount FROM invoices WHERE cancelled=0 GROUP BY month ORDER BY month DESC LIMIT 6'),
+      monthly_collected: await all('SELECT substr(date,1,7) month, SUM(amount_cdf) amount FROM payments GROUP BY month ORDER BY month DESC LIMIT 6'),
+      unpaid_by_utility: await all(`SELECT i.utility, SUM(i.total - COALESCE(p.s,0)) amount FROM invoices i LEFT JOIN ${UNPAID} p ON p.invoice_id=i.id WHERE i.cancelled=0 GROUP BY i.utility`),
+      by_method: await all('SELECT method, COUNT(*) n, SUM(amount_cdf) amount FROM payments GROUP BY method'),
+      top_debtors: await all(`SELECT s.name, s.client_no, SUM(i.total - COALESCE(p.s,0)) balance FROM invoices i JOIN subscribers s ON s.id=i.sub_id
+        LEFT JOIN ${UNPAID} p ON p.invoice_id=i.id WHERE i.cancelled=0 GROUP BY s.id HAVING balance > 0.009 ORDER BY balance DESC LIMIT 5`),
+    });
+  }
+  if (p === '/api/subscribers') {
+    const { results } = await env.DB.prepare(`SELECT s.id, s.client_no, s.name, s.utility, s.category, s.quarter, s.status,
+      COALESCE(SUM(i.total - COALESCE(p.s,0)),0) AS balance FROM subscribers s
+      LEFT JOIN invoices i ON i.sub_id=s.id AND i.cancelled=0 LEFT JOIN ${UNPAID} p ON p.invoice_id=i.id
+      WHERE s.archived=0 AND (s.name LIKE ?1 OR s.client_no LIKE ?1 OR s.meter_no LIKE ?1) AND (?2='' OR s.utility=?2)
+      GROUP BY s.id ORDER BY s.name LIMIT ?3 OFFSET ?4`).bind(like, q.get('utility') || '', size, (page - 1) * size).all();
+    return J({ page, size, items: results });
+  }
+  if (p === '/api/invoices') {
+    const { results } = await env.DB.prepare(`SELECT i.id, i.number, i.period, i.total, COALESCE(p.s,0) paid, i.total - COALESCE(p.s,0) balance,
+      i.cancelled, i.due, s.name FROM invoices i JOIN subscribers s ON s.id=i.sub_id LEFT JOIN ${UNPAID} p ON p.invoice_id=i.id
+      WHERE (i.number LIKE ?1 OR s.name LIKE ?1) AND (?2='' OR (?2='unpaid' AND i.cancelled=0 AND i.total - COALESCE(p.s,0) > 0.009)
+        OR (?2='paid' AND i.cancelled=0 AND i.total - COALESCE(p.s,0) <= 0.009))
+      ORDER BY i.date DESC LIMIT ?3 OFFSET ?4`).bind(like, q.get('status') || '', size, (page - 1) * size).all();
+    return J({ page, size, items: results });
+  }
+  return J({ error: 'introuvable' }, 404);
 }
 
 // ---------- synchronisation ----------
@@ -279,6 +353,7 @@ async function sync(req, env, u, J) {
       }
     }
     if (err) { rejected.push({ kind: c.kind, id: c.id, reason: err, exists: !!ex }); return; }
+    known.set(`${c.kind}|${c.id}`, c.data); // visible par les changements suivants du même lot
     // champs d'identité imposés par le serveur (anti-usurpation)
     const who = `${u.name} (${u.role})`;
     if (c.kind === 'audit') c.data.user = who;
@@ -292,6 +367,8 @@ async function sync(req, env, u, J) {
        ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data, updated_at=excluded.updated_at, server_ts=excluded.server_ts,
          sub_id=excluded.sub_id, ref_id=excluded.ref_id WHERE excluded.updated_at >= docs.updated_at`
     ).bind(c.kind, c.id, JSON.stringify(c.data), Math.floor(Number(c.updated_at) || 1), base + i, subId, ref));
+    const pj = projStmt(env, c, Math.floor(Number(c.updated_at) || 1));
+    if (pj) stmts.push(pj);
   });
   if (stmts.length) await env.DB.batch(stmts);
 
@@ -394,6 +471,7 @@ async function mmSettle(env, tx, status) {
     method: 'Mobile Money', date: new Date().toISOString(), agent: 'Mobile Money' };
   await env.DB.prepare('INSERT OR IGNORE INTO docs (kind,id,data,updated_at,server_ts,sub_id,ref_id) VALUES (?,?,?,?,?,?,?)')
     .bind('payment', id, JSON.stringify(doc), Date.now(), Date.now() * 1000, tx.sub_id, tx.invoice_id).run();
+  await projStmt(env, { kind: 'payment', id, data: doc }, Date.now()).run();
 }
 
 async function mmCallback(req, env, url, J) {

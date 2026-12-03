@@ -29,12 +29,14 @@ const now = Date.now();
 const sync = (token, changes, since = 0) => call('/sync', { method: 'POST', token, body: { since, changes } });
 const ch = (kind, id, data, ts = now) => ({ kind, id, data: { id, ...data }, updated_at: ts });
 
+ok((await call('/auth/status')).j.initialized === false, 'statut : non initialisé avant la création de l\'admin');
 // --- comptes
 ok((await call('/auth/bootstrap', { method: 'POST', body: { setup_code: 'faux', username: 'admin', password: 'motdepasse1' } })).s === 403, 'bootstrap refusé avec un mauvais code');
 ok((await call('/auth/bootstrap', { method: 'POST', body: { setup_code: 'setup-123', username: 'admin', password: 'motdepasse1' } })).s === 200, 'bootstrap admin');
 ok((await call('/auth/bootstrap', { method: 'POST', body: { setup_code: 'setup-123', username: 'x2', password: 'motdepasse1' } })).s === 409, 'bootstrap impossible une 2e fois');
 const adm = (await call('/auth/login', { method: 'POST', body: { username: 'admin', password: 'motdepasse1' } })).j.token;
 ok(!!adm, 'login admin');
+ok((await call('/auth/status')).j.initialized === true, 'statut : initialisé après la création de l\'admin');
 const mk = async (role, username, extra = {}) => (await call('/admin/users', { method: 'POST', token: adm, body: { role, username, name: username, ...extra } })).j;
 const chefU = await mk('chef', 'chef1'); const recU = await mk('recouvreur', 'rec1');
 const chef = (await call('/auth/login', { method: 'POST', body: { username: 'chef1', password: chefU.password } })).j.token;
@@ -125,5 +127,29 @@ const cnt = sqlite.prepare("SELECT COUNT(*) c, SUM(json_extract(data,'$.amountCd
 ok(cnt.c === 1 && cnt.s === 400, 'un seul paiement de 400 FC créé malgré le webhook rejoué');
 r = await sync(abT, [], 0);
 ok(r.j.changes.some((c) => c.id === 'mm-' + tx.j.ref), 'l\'abonné reçoit son paiement par synchronisation');
+r = await sync(rec, [ch('sub', 's9', { name: 'Z', clientNo: '9', category: 'Domestique', utility: 'R', forfait: 0 }),
+  ch('invoice', 'i9', { ...inv, subId: 's9', number: 'RG-9' }), ch('payment', 'p9', { invoiceId: 'i9', subId: 's9', amountCdf: 100, method: 'Espèces' })]);
+ok(r.j.rejected.length === 0, 'facture + paiement envoyés dans le même lot : acceptés');
+await sync(chef, [ch('sub', 's9', { name: 'Z', clientNo: '9', category: 'Domestique', utility: 'R', forfait: 0, archived: true }, now + 80000)]);
+// --- API REST relationnelle et statistiques
+const st = (await call('/api/stats', { token: chef })).j;
+ok(st.subscribers === 2 && st.billed === 3480 && st.collected === 660 && st.unpaid === 2820, 'statistiques SQL : 2 abonnés actifs, facturé 3480, encaissé 660, impayé 2820');
+ok(st.by_method.some((m) => m.method === 'Mobile Money') && st.top_debtors.length === 3, 'statistiques par mode de paiement et top débiteurs');
+const sl = (await call('/api/subscribers?q=A', { token: rec })).j;
+ok(sl.items.length === 1 && sl.items[0].id === 's1' && sl.items[0].balance === 600, 'recherche d\'abonnés avec solde calculé en SQL');
+ok((await call('/api/invoices?status=unpaid', { token: chef })).j.items.length === 3, 'filtre des factures impayées');
+ok((await call('/api/stats', { token: abT })).s === 403, 'abonné : API de statistiques refusée');
+// --- archivage d'un abonné et suppression d'un compte
+ok((await sync(rec, [ch('sub', 's2', { name: 'B', clientNo: '2', category: 'Domestique', utility: 'R', forfait: 0, archived: true }, now + 99000)])).j.rejected.length === 1, 'recouvreur : suppression (archivage) d\'un abonné refusée');
+ok((await sync(chef, [ch('sub', 's2', { name: 'B', clientNo: '2', category: 'Domestique', utility: 'R', forfait: 0, archived: true }, now + 99000)])).j.rejected.length === 0, 'chef : archivage accepté');
+ok((await call('/api/stats', { token: chef })).j.subscribers === 1, 'abonné archivé exclu des statistiques');
+const recId = (await call('/admin/users', { token: chef })).j.users.find((x) => x.username === 'rec1').id;
+ok((await call('/admin/users/' + recId, { method: 'POST', token: chef, body: { delete: true } })).j.ok === true, 'chef : suppression d\'un compte recouvreur');
+// --- reprise de données (backfill) : mêmes totaux après reconstruction des tables relationnelles
+const before = sqlite.prepare('SELECT (SELECT COUNT(*) FROM subscribers) a,(SELECT COUNT(*) FROM invoices) b,(SELECT COUNT(*) FROM payments) c,(SELECT SUM(total) FROM invoices) d').get();
+sqlite.exec('DELETE FROM subscribers; DELETE FROM invoices; DELETE FROM payments; DELETE FROM readings;');
+sqlite.exec(readFileSync(new URL('../backfill.sql', import.meta.url), 'utf8'));
+const after = sqlite.prepare('SELECT (SELECT COUNT(*) FROM subscribers) a,(SELECT COUNT(*) FROM invoices) b,(SELECT COUNT(*) FROM payments) c,(SELECT SUM(total) FROM invoices) d').get();
+ok(before.a === after.a && before.b === after.b && before.c === after.c && before.d === after.d, 'backfill.sql reconstruit les tables relationnelles à l\'identique');
 console.log(fails ? `\n${fails} ÉCHEC(S)` : '\nTOUS LES TESTS PASSENT');
 process.exit(fails ? 1 : 0);

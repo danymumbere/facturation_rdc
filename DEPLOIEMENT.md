@@ -29,7 +29,17 @@ Notez l'adresse affichée (ex. `https://facturation-api.VOTRE-COMPTE.workers.dev
 Si D1 avait déjà été initialisé avec l'ancien schéma (version de test) :
 `wrangler d1 execute facturation --remote --command "DROP TABLE IF EXISTS docs"` puis relancez la commande `--file=schema.sql`.
 
+## 1bis. Mise à jour d'un serveur déjà déployé
+
+Si le Worker existe déjà (version précédente) : `cd worker`, puis
+`wrangler d1 execute facturation --remote --file=schema.sql` (sans danger : ajoute seulement les nouvelles tables),
+`wrangler d1 execute facturation --remote --file=backfill.sql` (une seule fois : reprend les données existantes), puis `wrangler deploy`.
+
 ## 2. Créer le premier administrateur
+
+**Méthode simple (dans l'application)** : ouvrez l'application, sur l'écran de connexion un bloc « Première installation : créer l'administrateur » apparaît tant que le serveur n'a aucun administrateur. Saisissez le code d'installation (le secret `SETUP_CODE`), votre nom, un identifiant et un mot de passe : vous êtes connecté. Le bloc disparaît ensuite.
+
+**Méthode manuelle (équivalente)** :
 
 ```bash
 curl -X POST https://VOTRE-WORKER.workers.dev/auth/bootstrap \
@@ -51,6 +61,14 @@ Rôles appliqués **par le serveur** :
 | Approuver une correction, annuler une facture, pénalités | – | non | oui | oui |
 | Plans d'apurement, tarifs, taux, mentions légales | – | non | oui | oui |
 | Créer des comptes chef/admin | – | – | non | oui |
+
+## 2bis. Obtenir l'APK Android
+
+1. Dépôt GitHub → onglet *Actions* → workflow **Build APK Android** → *Run workflow* (la variable `API_URL` doit exister, voir ci-dessous).
+2. Quand il est vert (≈ 8 à 12 min), ouvrez l'exécution → section *Artifacts* → téléchargez **facturation-apk** (zip contenant `app-release.apk`).
+3. Envoyez l'APK sur les téléphones (WhatsApp, USB, Drive) ; sur chaque téléphone : ouvrir le fichier → autoriser « installer des applications inconnues » → installer.
+4. Autre possibilité : créer un tag `v1.0` (`git tag v1.0 && git push --tags`) : l'APK est alors joint à une *Release* GitHub téléchargeable directement depuis le téléphone.
+Construction locale (Windows/Linux/macOS avec Android Studio) : `flutter create . --platforms android --project-name facturation_rdc`, `python tool/android_setup.py`, `flutter pub get`, `flutter build apk --release --dart-define=API_URL=https://VOTRE-WORKER.workers.dev`. L'APK est dans `build/app/outputs/flutter-apk/`.
 
 ## 3. Déployer l'application (GitHub Pages)
 
