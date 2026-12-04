@@ -151,5 +151,11 @@ sqlite.exec('DELETE FROM subscribers; DELETE FROM invoices; DELETE FROM payments
 sqlite.exec(readFileSync(new URL('../backfill.sql', import.meta.url), 'utf8'));
 const after = sqlite.prepare('SELECT (SELECT COUNT(*) FROM subscribers) a,(SELECT COUNT(*) FROM invoices) b,(SELECT COUNT(*) FROM payments) c,(SELECT SUM(total) FROM invoices) d').get();
 ok(before.a === after.a && before.b === after.b && before.c === after.c && before.d === after.d, 'backfill.sql reconstruit les tables relationnelles à l\'identique');
+// --- CORS : une adresse saisie avec un chemin doit quand même fonctionner
+const corsEnv = { ...env, ALLOWED_ORIGIN: 'https://danymumbere.github.io/facturation_rdc' };
+const cr = (origin) => worker.fetch(new Request('https://api.test/auth/status', { headers: { Origin: origin } }), corsEnv);
+ok((await cr('https://danymumbere.github.io')).headers.get('Access-Control-Allow-Origin') === 'https://danymumbere.github.io', 'CORS : origine GitHub Pages acceptée même si ALLOWED_ORIGIN contient un chemin');
+ok((await cr('http://localhost:50703')).headers.get('Access-Control-Allow-Origin') === 'http://localhost:50703', 'CORS : localhost accepté pour les tests');
+ok((await cr('https://autre-site.com')).headers.get('Access-Control-Allow-Origin') === 'https://danymumbere.github.io', 'CORS : site étranger non autorisé');
 console.log(fails ? `\n${fails} ÉCHEC(S)` : '\nTOUS LES TESTS PASSENT');
 process.exit(fails ? 1 : 0);

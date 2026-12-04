@@ -47,13 +47,22 @@ function genPassword() {
   return Array.from(crypto.getRandomValues(new Uint8Array(10)), (x) => a[x % a.length]).join('');
 }
 const iterOf = (env) => Number(env.PBKDF2_ITER) || 60000;
-const cors = (env) => ({
-  'Access-Control-Allow-Origin': env.ALLOWED_ORIGIN || '*',
-  'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-});
-const resp = (env, o, s = 200) =>
-  new Response(JSON.stringify(o), { status: s, headers: { ...cors(env), 'Content-Type': 'application/json' } });
+// CORS : ALLOWED_ORIGIN accepte une ou plusieurs adresses séparées par des virgules ; un éventuel chemin (/depot) est ignoré
+// (le navigateur n'envoie que « https://compte.github.io »). localhost est toujours accepté pour les tests.
+const normOrigin = (x) => { try { return new URL(x.trim()).origin; } catch { return x.trim(); } };
+const cors = (env, req) => {
+  const list = String(env.ALLOWED_ORIGIN || '*').split(',').map(normOrigin).filter(Boolean);
+  const o = (req && req.headers.get('Origin')) || '';
+  const allow = list.includes('*') ? '*'
+    : o && (list.includes(o) || /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(o)) ? o : list[0];
+  return {
+    'Access-Control-Allow-Origin': allow, Vary: 'Origin',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  };
+};
+const resp = (env, req, o, s = 200) =>
+  new Response(JSON.stringify(o), { status: s, headers: { ...cors(env, req), 'Content-Type': 'application/json' } });
 const getDoc = async (env, kind, id) => {
   const r = await env.DB.prepare('SELECT data FROM docs WHERE kind=? AND id=?').bind(kind, id).first();
   return r ? JSON.parse(r.data) : null;
@@ -62,13 +71,13 @@ const getDoc = async (env, kind, id) => {
 export default {
   async fetch(req, env) {
     try { return await route(req, env); }
-    catch (e) { return resp(env, { error: 'erreur serveur : ' + e.message }, 500); }
+    catch (e) { return resp(env, req, { error: 'erreur serveur : ' + e.message }, 500); }
   },
 };
 
 async function route(req, env) {
-  const J = (o, s) => resp(env, o, s);
-  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors(env) });
+  const J = (o, s) => resp(env, req, o, s);
+  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors(env, req) });
   const url = new URL(req.url);
   const p = url.pathname;
   if (p === '/health') return J({ ok: true });

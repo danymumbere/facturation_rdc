@@ -495,12 +495,17 @@ class Store extends ChangeNotifier {
     }
   }
 
-  /// Le serveur a-t-il déjà un administrateur ? (en cas d'erreur réseau on suppose que oui)
-  Future<bool> serverInitialized() async {
+  String serverError = '';
+
+  /// Le serveur a-t-il déjà un administrateur ? Retourne null si le serveur est injoignable (voir serverError).
+  Future<bool?> serverInitialized() async {
     try {
-      return (await api('GET', '/auth/status', auth: false))['initialized'] == true;
-    } catch (_) {
-      return true;
+      final v = (await api('GET', '/auth/status', auth: false))['initialized'] == true;
+      serverError = '';
+      return v;
+    } catch (e) {
+      serverError = '$e';
+      return null;
     }
   }
 

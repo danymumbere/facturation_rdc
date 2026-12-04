@@ -26,16 +26,20 @@ class _LoginState extends State<LoginPage> {
   String role = 'recouvreur';
   final user = TextEditingController(), pass = TextEditingController();
   String? err;
-  bool busy = false, initialized = true, hidePw = true;
+  bool busy = false, hidePw = true;
+  bool? initialized;
 
   @override
   void initState() {
     super.initState();
-    if (widget.s.serverMode) {
-      widget.s.serverInitialized().then((v) {
-        if (mounted) setState(() => initialized = v);
-      });
-    }
+    _check();
+  }
+
+  Future<void> _check() async {
+    if (!widget.s.serverMode) return;
+    setState(() => initialized = null);
+    final v = await widget.s.serverInitialized();
+    if (mounted) setState(() => initialized = v);
   }
 
   Future<void> enter() async {
@@ -154,9 +158,23 @@ class _LoginState extends State<LoginPage> {
                         ],
                         if (err != null)
                           Padding(padding: const EdgeInsets.only(top: 10), child: Text(err!, style: const TextStyle(color: Colors.red, fontWeight: FontWeight.w600))),
+                        if (s.serverMode && initialized == null && s.serverError.isNotEmpty)
+                          Container(
+                            margin: const EdgeInsets.only(top: 12),
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(color: const Color(0xFFFDECEA), borderRadius: BorderRadius.circular(10)),
+                            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                              const Text('Serveur injoignable', style: TextStyle(fontWeight: FontWeight.w800, color: Colors.red)),
+                              const SizedBox(height: 4),
+                              const Text("Vérifiez l'adresse du serveur et le réglage ALLOWED_ORIGIN du Worker (il doit valoir https://VOTRE-COMPTE.github.io, sans chemin).", style: TextStyle(fontSize: 12)),
+                              const SizedBox(height: 4),
+                              Text(s.serverError, style: const TextStyle(fontSize: 11, color: Colors.black54)),
+                              TextButton.icon(onPressed: _check, icon: const Icon(Icons.refresh), label: const Text('Réessayer')),
+                            ]),
+                          ),
                         const SizedBox(height: 18),
                         FilledButton(onPressed: busy ? null : enter, child: Text(busy ? 'Connexion…' : 'Se connecter')),
-                        if (s.serverMode && !initialized) ...[
+                        if (s.serverMode && initialized == false) ...[
                           const Divider(height: 32),
                           const Text("Ce serveur n'a pas encore d'administrateur.", style: TextStyle(fontWeight: FontWeight.w700)),
                           const SizedBox(height: 8),

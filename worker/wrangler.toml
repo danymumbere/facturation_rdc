@@ -9,7 +9,7 @@ database_id = "39eda1bd-4a7d-4184-be3a-3cbb44d868bc"
 
 [vars]
 # Adresse exacte de l'application (sans slash final) : https://VOTRE-COMPTE.github.io
-ALLOWED_ORIGIN = "https://danymumbere.github.io/facturation_rdc"
+ALLOWED_ORIGIN = "https://danymumbere.github.io"
 # "mock" = simulation (tests) ; "flexpay" = paiements réels
 MM_PROVIDER = "mock"
 # FLEXPAY_PAY_URL   = "https://corporateapi.flexpay.cd/api/rest/v1/paymentService"
